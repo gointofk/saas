@@ -87,6 +87,12 @@ public class JdbcCustomerRepository implements CustomerRepository {
     }
 
     @Override
+    public boolean codeExists(String code) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM `user` WHERE code=:code)",
+                new MapSqlParameterSource("code", code), Boolean.class));
+    }
+
+    @Override
     public boolean emailExists(long merchantId, String email) {
         return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM `user` WHERE merchant_id=:merchantId AND email=:email)",
                 new MapSqlParameterSource("merchantId", merchantId).addValue("email", email), Boolean.class));
@@ -95,11 +101,24 @@ public class JdbcCustomerRepository implements CustomerRepository {
     @Override
     public void update(long merchantId, long id, CustomerInput i, long actor) {
         try {
-            int n = jdbc.update("UPDATE `user` SET email_verified_at=IF(email<>LOWER(TRIM(:email)),NULL,email_verified_at),email=LOWER(TRIM(:email)),name=:name,customer_type=:customerType,price_tier=:priceTier,referrer_id=:referrerId,commission_rate=:commissionRate,updated_at=UTC_TIMESTAMP(6),updated_by_user_id=:actor,updated_by_type='seller' WHERE merchant_id=:merchantId AND id=:id AND deleted=0", params(i, null, actor).addValue("merchantId", merchantId).addValue("id", id));
+            MapSqlParameterSource parameters = params(i, null, actor).addValue("merchantId", merchantId).addValue("id", id);
+            String codeUpdate = "";
+            if (i.code() != null) {
+                codeUpdate = ",code=:code";
+                parameters.addValue("code", i.code());
+            }
+            int n = jdbc.update("UPDATE `user` SET email_verified_at=IF(email<>LOWER(TRIM(:email)),NULL,email_verified_at),email=LOWER(TRIM(:email)),name=:name,customer_type=:customerType,price_tier=:priceTier,referrer_id=:referrerId,commission_rate=:commissionRate" + codeUpdate + ",updated_at=UTC_TIMESTAMP(6),updated_by_user_id=:actor,updated_by_type='seller' WHERE merchant_id=:merchantId AND id=:id AND deleted=0", parameters);
             if (n != 1) throw ApiException.notFound("Customer not found.");
         } catch (DuplicateKeyException e) {
+            if (i.code() != null && codeExists(i.code(), id))
+                throw ApiException.conflict("CUSTOMER_CODE_EXISTS", "Customer code is already in use.");
             throw ApiException.conflict("CUSTOMER_EMAIL_EXISTS", "Email is already in use.");
         }
+    }
+
+    private boolean codeExists(String code, long excludeId) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT EXISTS(SELECT 1 FROM `user` WHERE code=:code AND id<>:id)",
+                new MapSqlParameterSource("code", code).addValue("id", excludeId), Boolean.class));
     }
 
     @Override

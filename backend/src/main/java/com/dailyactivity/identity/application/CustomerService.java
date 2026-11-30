@@ -59,9 +59,12 @@ public class CustomerService {
         String email = r.email().trim().toLowerCase(Locale.ROOT);
         if (users.findCustomerByEmail(p.merchantId(), email).isPresent())
             throw ApiException.conflict("CUSTOMER_EMAIL_EXISTS", "Email is already in use.");
-        for (int attempt = 0; attempt < 10; attempt++) {
+        String passwordHash = PasswordHasher.hash(r.password());
+        for (int attempt = 0; attempt < CustomerCodeGenerator.MAX_ALLOCATION_ATTEMPTS; attempt++) {
+            String code = newCode();
+            if (customers.codeExists(code)) continue;
             try {
-                long id = customers.create(p.merchantId(), new CustomerRepository.CustomerInput(email, r.name().trim(), PasswordHasher.hash(r.password()), r.customerType(), r.priceTier(), commissionEnabled ? r.referrerId() : null, commissionEnabled ? r.commissionRate() : null), newCode(), p.userId());
+                long id = customers.create(p.merchantId(), new CustomerRepository.CustomerInput(email, r.name().trim(), passwordHash, r.customerType(), r.priceTier(), commissionEnabled ? r.referrerId() : null, commissionEnabled ? r.commissionRate() : null), code, p.userId());
                 return Map.of("id", id);
             } catch (com.dailyactivity.common.ApiException e) {
                 if (!"CUSTOMER_IDENTIFIER_EXISTS".equals(e.code())) throw e;
@@ -76,6 +79,7 @@ public class CustomerService {
     public void update(Principal p, long id, CustomerRequest r) {
         accounts.requireMenu(p, "customers");
         validate(r, false);
+        String userCode = normalizeCustomerCode(r.userCode());
         boolean commissionEnabled = accounts.commissionEnabled(p.merchantId());
         CustomerRepository.Customer existing = null;
         if (commissionEnabled) validateReferrer(p, r.referrerId(), r.commissionRate(), id);
@@ -88,7 +92,7 @@ public class CustomerService {
             throw ApiException.badRequest("PASSWORD_CONFIRMATION_MISMATCH", "Password confirmation does not match.");
         Long referrerId = commissionEnabled ? r.referrerId() : existing.referrerId();
         BigDecimal commissionRate = commissionEnabled ? r.commissionRate() : existing.commissionRate();
-        customers.update(p.merchantId(), id, new CustomerRepository.CustomerInput(r.email().trim().toLowerCase(Locale.ROOT), r.name().trim(), null, r.customerType(), r.priceTier(), referrerId, commissionRate), p.userId());
+        customers.update(p.merchantId(), id, new CustomerRepository.CustomerInput(r.email().trim().toLowerCase(Locale.ROOT), r.name().trim(), null, r.customerType(), r.priceTier(), referrerId, commissionRate, userCode), p.userId());
         if (resetPassword)
             customers.setPassword(p.merchantId(), id, PasswordHasher.hash(r.password()), p.userId());
     }
@@ -187,6 +191,14 @@ public class CustomerService {
         return CustomerCodeGenerator.next();
     }
 
+    private String normalizeCustomerCode(String value) {
+        if (value == null) return null;
+        String code = value.trim().toUpperCase(Locale.ROOT);
+        if (!code.matches("[0-9A-Z]{3,8}"))
+            throw ApiException.badRequest("INVALID_CUSTOMER_CODE", "Customer code must contain 3 to 8 letters or digits.");
+        return code;
+    }
+
     private Map<String, Object> view(CustomerRepository.Customer c, boolean commissionEnabled) {
         Map<String, Object> v = new LinkedHashMap<>();
         v.put("id", c.id());
@@ -229,6 +241,10 @@ public class CustomerService {
     }
 
     public record CustomerRequest(String email, String name, String password, String confirmation, String customerType,
-                                  String priceTier, Long referrerId, BigDecimal commissionRate) {
+                                  String priceTier, Long referrerId, BigDecimal commissionRate, String userCode) {
+        public CustomerRequest(String email, String name, String password, String confirmation, String customerType,
+                               String priceTier, Long referrerId, BigDecimal commissionRate) {
+            this(email, name, password, confirmation, customerType, priceTier, referrerId, commissionRate, null);
+        }
     }
 }

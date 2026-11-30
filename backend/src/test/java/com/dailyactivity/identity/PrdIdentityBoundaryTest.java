@@ -150,7 +150,7 @@ class PrdIdentityBoundaryTest extends PrdDatabaseTest {
     }
 
     @Test
-    @DisplayName("创建客户生成八位编码并保存推荐人与佣金比例快照")
+    @DisplayName("创建客户生成三位邀请码并保存推荐人与佣金比例快照")
     void customerCreationStoresReferralConfiguration() {
         String email = "created-" + data.customerEmail();
         Map<String, Object> result = customers.create(seller(), new CustomerService.CustomerRequest(
@@ -164,7 +164,7 @@ class PrdIdentityBoundaryTest extends PrdDatabaseTest {
                 .containsEntry("referrerId", data.referrerId())
                 .containsEntry("priceTier", "V2")
                 .containsEntry("commissionRate", new BigDecimal("0.00"));
-        assertThat((String) row.get("userCode")).matches("[0-9A-Z]{8}");
+        assertThat((String) row.get("userCode")).matches("[0-9A-Z]{3}");
     }
 
     @Test
@@ -182,6 +182,58 @@ class PrdIdentityBoundaryTest extends PrdDatabaseTest {
         assertThat(accounts.customerLogin(data.customer().merchantId(), data.customerEmail(), replacement))
                 .containsKeys("accessToken", "customer")
                 .doesNotContainKey("password");
+    }
+
+    @Test
+    @DisplayName("卖家可以修改客户推荐码并统一保存为大写")
+    void sellerCanChangeCustomerCode() {
+        customers.update(seller(), data.customerId(), new CustomerService.CustomerRequest(
+                data.customerEmail(), "Test Customer", null, null, "regular", "V1",
+                data.referrerId(), new BigDecimal("5"), "a1b"));
+
+        assertThat(customers.get(seller(), data.customerId())).containsEntry("userCode", "A1B");
+        assertThat(jdbc.queryForObject("SELECT code FROM `user` WHERE id=?", String.class, data.customerId()))
+                .isEqualTo("A1B");
+    }
+
+    @Test
+    @DisplayName("编辑客户未提交推荐码时保持原推荐码")
+    void customerEditWithoutUserCodeKeepsExistingCode() {
+        String originalCode = jdbc.queryForObject("SELECT code FROM `user` WHERE id=?", String.class, data.customerId());
+
+        customers.update(seller(), data.customerId(), new CustomerService.CustomerRequest(
+                data.customerEmail(), "Test Customer", null, null, "regular", "V1",
+                data.referrerId(), new BigDecimal("5")));
+
+        assertThat(jdbc.queryForObject("SELECT code FROM `user` WHERE id=?", String.class, data.customerId()))
+                .isEqualTo(originalCode);
+    }
+
+    @Test
+    @DisplayName("客户推荐码少于三位时拒绝修改")
+    void customerCodeRequiresAtLeastThreeCharacters() {
+        assertThatThrownBy(() -> customers.update(seller(), data.customerId(), new CustomerService.CustomerRequest(
+                data.customerEmail(), "Test Customer", null, null, "regular", "V1",
+                data.referrerId(), new BigDecimal("5"), "AB")))
+                .isInstanceOf(ApiException.class)
+                .extracting("code")
+                .isEqualTo("INVALID_CUSTOMER_CODE");
+    }
+
+    @Test
+    @DisplayName("客户推荐码重复时拒绝修改并保留原码")
+    void customerCodeMustBeGloballyUnique() {
+        String referrerCode = jdbc.queryForObject("SELECT code FROM `user` WHERE id=?", String.class, data.referrerId());
+        String originalCode = jdbc.queryForObject("SELECT code FROM `user` WHERE id=?", String.class, data.customerId());
+
+        assertThatThrownBy(() -> customers.update(seller(), data.customerId(), new CustomerService.CustomerRequest(
+                data.customerEmail(), "Test Customer", null, null, "regular", "V1",
+                data.referrerId(), new BigDecimal("5"), referrerCode)))
+                .isInstanceOf(ApiException.class)
+                .extracting("code")
+                .isEqualTo("CUSTOMER_CODE_EXISTS");
+        assertThat(jdbc.queryForObject("SELECT code FROM `user` WHERE id=?", String.class, data.customerId()))
+                .isEqualTo(originalCode);
     }
 
     @Test

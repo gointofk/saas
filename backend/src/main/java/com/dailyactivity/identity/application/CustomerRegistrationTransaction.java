@@ -52,9 +52,11 @@ public class CustomerRegistrationTransaction {
         if (!merchant.registrationEnabled()) throw ApiException.forbidden("Customer registration is not available for this storefront.");
         Long referrerId = resolveReferrer(merchantId, inviteCode, merchant.commissionEnabled());
         String passwordHash = com.dailyactivity.auth.infrastructure.PasswordHasher.hash(password);
-        for (int attempt = 0; attempt < 10; attempt++) {
+        for (int attempt = 0; attempt < CustomerCodeGenerator.MAX_ALLOCATION_ATTEMPTS; attempt++) {
+            String code = CustomerCodeGenerator.next();
+            if (customers.codeExists(code)) continue;
             try {
-                customers.createSelfRegistered(merchantId, email, name, passwordHash, CustomerCodeGenerator.next(), merchant.registrationDefaultTier(), referrerId, now);
+                customers.createSelfRegistered(merchantId, email, name, passwordHash, code, merchant.registrationDefaultTier(), referrerId, now);
                 challenges.consume(merchantId, email);
                 return Result.CREATED;
             } catch (ApiException e) {
@@ -73,7 +75,7 @@ public class CustomerRegistrationTransaction {
         if (!commissionEnabled)
             throw ApiException.forbidden("COMMISSION_FEATURE_DISABLED", "Commission features are disabled for this merchant.");
         String code = input.trim().toUpperCase(Locale.ROOT);
-        if (!code.matches("[0-9A-Z]{8}"))
+        if (!code.matches("[0-9A-Z]{3,8}"))
             throw ApiException.badRequest("INVALID_INVITATION_CODE", "Invitation code is invalid.");
         return customers.lockActiveReferrerIdByCode(merchantId, code)
                 .orElseThrow(() -> ApiException.badRequest("INVALID_INVITATION_CODE", "Invitation code is invalid."));

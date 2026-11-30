@@ -329,11 +329,11 @@ Java 全部使用 `BigDecimal`，数据库金额 `DECIMAL(18,2)`、百分比 `DE
 
 可重复建立且允许软删除的关系使用 `UNIQUE(业务键, deleted)`：旧行删除后 `deleted=id`，新有效行使用 0；避免 `UNIQUE(业务键,is_deleted)` 只能保留一次历史删除的问题。客户码、订单号、每单已消费报价摘要、每笔申报对应的收款及每单佣金/结算使用永久唯一，不随软删除释放。
 
-为简化身份与历史识别，本方案选择本商户客户邮箱、seller 表内唯一账号、admin 表内唯一账号、SKU、类目名、渠道名也不因软删除重新分配；编辑名称/邮箱可改为尚未占用的新值，历史订单通过业务快照追踪。这里的“永久唯一”指保留行当前值不因删除释放，不建立未经要求的所有历史曾用邮箱注册表。客户 code 首版无修改入口且永不重用。
+为简化身份与历史识别，本方案选择本商户客户邮箱、seller 表内唯一账号、admin 表内唯一账号、SKU、类目名、渠道名也不因软删除重新分配；编辑名称/邮箱可改为尚未占用的新值，历史订单通过业务快照追踪。这里的“永久唯一”指保留行当前值不因删除释放，不建立未经要求的所有历史曾用邮箱注册表。客户 code 新建时无自定义入口；商家编辑时可改为新的未占用推荐码，变更后的旧码不建立历史占用表，客户 ID 始终保持业务关联。
 
-买家 user 表仅保存商户、邮箱、姓名、密码、客户码、类型、等级、推荐关系、费率、状态和认证属性；seller 表保存商户、登录账号、姓名、密码、merchant_admin 标记、状态和认证属性；admin 表保存平台登录账号、姓名、密码、状态和认证属性。merchant_admin 默认 0，仅平台开通商户时创建的初始 seller 为 1。买家邮箱按 (merchant_id,email) 唯一，客户码在 user 表全局唯一；seller.account 和 admin.account 分别在各自表内唯一，可使用相同账号名。三表无共用身份主表、无 user_type 列。客户业务 customer_id/referrer_id 指向 user.id；seller_permission.seller_id 只指向 seller.id。
+买家 user 表仅保存商户、邮箱、姓名、密码、客户码、类型、等级、推荐关系、费率、状态和认证属性；seller 表保存商户、登录账号、姓名、密码、merchant_admin 标记、状态和认证属性；admin 表保存平台登录账号、姓名、密码、状态和认证属性。merchant_admin 默认 0，仅平台开通商户时创建的初始 seller 为 1。买家邮箱按 (merchant_id,email) 唯一，客户推荐码在 user 表全局唯一且长度为 3～8；seller.account 和 admin.account 分别在各自表内唯一，可使用相同账号名。三表无共用身份主表、无 user_type 列。客户业务 customer_id/referrer_id 指向 user.id；seller_permission.seller_id 只指向 seller.id。
 
-商家后台建号仍使用原客户服务并按商家提供的资料创建；自助注册使用相同的 `user` 表与唯一约束，固定 `customer_type=regular`，价格等级取注册事务锁定的商户 `customer_registration_default_tier`，立即启用并记录 `email_verified_at`。该配置由平台管理员按商户设置为 V1～V6，新商户默认为 V1。客户可选提交邀请码；佣金开启时按 Host 商户范围锁定查找有效 `user.code`，将其 ID 写入 `referrer_id`、`commission_rate=0`，邀请码不跨商户解析且不影响注册默认等级；无邀请码则保持无推荐人，佣金关闭时邀请码字段不展示且服务端拒绝非空值。邮箱由商家后台修改时清空该验证时间；现有商家创建账号不要求补验。每商户 SMTP 参数保存在 `merchant_email_settings`；密码以 AES-GCM 密文保存，公开商城配置及平台商户列表只返回是否已配置，不回传密文。`merchant.crypto_payment_enabled` 与 `merchant.online_payment_link_enabled` 分别控制客户可用的加密货币和线上链接方式，默认值分别为 1 和 0，由平台管理员在平台商户管理页维护；商家成员仅可维护具体收款渠道。
+商家后台建号仍使用原客户服务并按商家提供的资料创建；自助注册使用相同的 `user` 表与唯一约束，固定 `customer_type=regular`，价格等级取注册事务锁定的商户 `customer_registration_default_tier`，立即启用并记录 `email_verified_at`。该配置由平台管理员按商户设置为 V1～V6，新商户默认为 V1。客户可选提交 3～8 位邀请码；佣金开启时按 Host 商户范围锁定查找有效 `user.code`，将其 ID 写入 `referrer_id`、`commission_rate=0`，邀请码不跨商户解析且不影响注册默认等级；无邀请码则保持无推荐人，佣金关闭时邀请码字段不展示且服务端拒绝非空值。邮箱由商家后台修改时清空该验证时间；现有商家创建账号不要求补验。每商户 SMTP 参数保存在 `merchant_email_settings`；密码以 AES-GCM 密文保存，公开商城配置及平台商户列表只返回是否已配置，不回传密文。`merchant.crypto_payment_enabled` 与 `merchant.online_payment_link_enabled` 分别控制客户可用的加密货币和线上链接方式，默认值分别为 1 和 0，由平台管理员在平台商户管理页维护；商家成员仅可维护具体收款渠道。
 
 `customer_registration_challenge` 是短期认证数据，不是业务数据或会话表。每个商户/邮箱最多保留一条当前验证码摘要、有效期、重发时间、失败次数和消费时间；MySQL 行锁使并发验证码校验与账号创建串行。过期挑战由定时清理删除。
 
@@ -387,7 +387,7 @@ erDiagram
 | `customer_address` | `customer_id`（`user.id`，必须为 customer）；`recipient_name VARCHAR(100)`；`street VARCHAR(200)`；`apt VARCHAR(100)?`；`city/region VARCHAR(100)`（region 可空）；`postal_code VARCHAR(20)`；`phone VARCHAR(32)`；`is_default BOOLEAN` | I(customer_id,deleted,id)、I(customer_id,deleted,is_default,id)；应用事务保证每客户最多一个有效默认地址 |
 | `permission_menu` | menu_code、name、sort_no | U(menu_code)；内置 10 个菜单 |
 
-客户码由应用使用安全随机数从 `0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ` 生成八位 Base36 字符串，并统一保存为大写；`00000000` 为合法码，比较不区分大小写。共 36⁸ = 2,821,109,907,456 个候选码。插入 `user` 时依赖 U(code) 防止重复；发生唯一键冲突时生成新码并重试，达到有限重试上限后返回明确系统错误。客户 code 永不重用，已软删除客户的 code 也保留占用。
+客户码由应用使用安全随机数从 `0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ` 生成三位 Base36 字符串，并统一保存为大写；`000` 为合法码，比较不区分大小写。共 36³ = 46,656 个候选码。后台建号和自助注册均先查询 U(code) 是否已占用，冲突则重新生成并再次检测；插入时继续依赖唯一索引兜底并发冲突，有限重试仍无法分配时返回明确系统错误。商家编辑客户时可提交 3～8 位 `[0-9A-Z]` 推荐码，服务端 trim、转大写并校验全局唯一，未提交时保持原码。客户当前 code 不因软删除释放，已软删除客户保留其删除时占用的 code；商家改码前的旧码不建立历史占用表。
 
 默认地址以 `customer_address.is_default` 保存。设置、切换和删除默认地址时锁 customer 对应的 user 行及其有效地址集合；先清空其余有效地址标记，再设置目标地址。删除默认地址时同事务将 created_at/id 最早的其余有效地址标记为默认；最后一条删除后不保留默认地址。应用保证每客户最多一个有效默认地址。
 
@@ -482,7 +482,7 @@ WHERE id = :orderId AND customer_id = :customerId
 
 ### 5.8.1 数据库评审修订（2026-10-30）
 
-- 本次按全新系统维护最终初始化结构，不提供或自动执行历史迁移。客户码及订单客户码快照均为 CHAR(8)，客户码由安全随机数生成；客户 ID 保持内部关联键。
+- 本次按全新系统维护最终初始化结构，不提供或自动执行历史迁移。客户码及订单客户码快照均为 CHAR(8)；自动生成码固定三位，商家编辑可保存 3～8 位；客户 ID 保持内部关联键。
 - 数量阶梯及订单阶梯快照仅存 min_quantity 与 unit_price；每组从 1 开始、起点递增，读取时用下一起点减 1 推导闭区间上限，最后一档无上限。接口继续接收和返回 maxQuantity，写入前仍校验连续性，人工价与订单快照规则不变。
 - 地址与渠道 JSON 快照使用 TEXT；输入分别按地址列长度以及渠道名称/币种/网络 32、地址 120、说明 240 字符校验。渠道快照通过 Jackson 序列化，包含 instructions，支持引号、反斜线和换行。
 - 文件上传人统一使用 file_asset.created_by_user_id；真实文件上传时刻保留 file_asset.uploaded_at。COA 不重复保存上传时刻，修改元数据不改真实文件上传时刻。绑定人/绑定时刻统一使用 product_coa_link.created_by_user_id/created_at，完成快照仍保存其业务快照值。
@@ -713,7 +713,7 @@ allowedActions 由服务端计算，仅用于交互提示，不能替代命令�
 | `GET /customer/storefront` | 品牌信息及 `registrationEnabled`；不返回 SMTP 配置 | MERCHANT / C-01 |
 | `POST /customer/auth/login` | email/password → accessToken、expiresAt、客户基本资料；不回密码 | C-01 |
 | `POST /customer/auth/registration-code` | email；按请求 Host 商户发送一次性 6 位邮件码；无账号枚举 | C-01 |
-| `POST /customer/auth/register` | email/name/password/confirmation/verificationCode/inviteCode?；事务锁定 Host 商户并读取 `customer_registration_default_tier` 创建 `regular` 买家；邀请码须属于同商户启用客户，佣金开启时写入 `referrer_id` 且初始费率为 0，邀请码不影响价格等级；记录邮箱验证时间 | C-01 |
+| `POST /customer/auth/register` | email/name/password/confirmation/verificationCode/inviteCode?；事务锁定 Host 商户并读取 `customer_registration_default_tier` 创建 `regular` 买家；邀请码为 3～8 位且须属于同商户启用客户，佣金开启时写入 `referrer_id` 且初始费率为 0，邀请码不影响价格等级；记录邮箱验证时间 | C-01 |
 | `POST /admin/auth/login` | account/password → 后台 token、身份、菜单 | S-01 |
 | `POST /{customer\|admin}/auth/logout` | 当前 Bearer；锁账号行并提升认证版本 | C-01 / S-01 |
 | `GET /{customer\|admin}/me` | 当前有效身份与基础信息；客户响应不含客户类型和定价等级 | AUTH |
@@ -775,7 +775,7 @@ allowedActions 由服务端计算，仅用于交互提示，不能替代命令�
 | `GET /commission-settlements/{id}` | 结算行详情：批次、订单、推荐人与被推荐客户、基数、费率、金额、结算时间、操作人和备注 | commissions / S-07 |
 | `GET /commissions/{accrualId}/settlement` | 从佣金列表的 accrualId 定位对应不可变结算行；用于已结算佣金详情 | commissions / S-07 |
 | `GET /bills`、`GET /bills/summary` | 列表按 type/status/q/from/to 分页；q 仅匹配账单号、订单号、客户名和邮箱；结果含邮箱及关联订单的 orderStatus/fulfillmentSummary；取消订单不进入列表；下单账单状态按 sales_order.payment_status 筛选，结佣账单按 billing_entry.status 筛选。summary 返回订单账单数、有效应收、待收、实收和待结/已结佣金汇总，不包含账单总数；日期按 order_created_at | bills / S-08 |
-| `GET/POST /customers`、`GET/PUT /customers/{id}` | 建号/客户资料；列表支持 q、customerType、unpaid 和 page（每页 10 条），提供推荐人姓名（无推荐人返回 null）、最近登录、注册时间、推荐数、订单数、非取消订单总额及待支付订单数/金额；推荐人姓名查询限定同一 merchant_id；本商户内规范化 email 唯一、推荐人与费率校验 | customers / S-09 |
+| `GET/POST /customers`、`GET/PUT /customers/{id}` | 建号/客户资料；列表支持 q、customerType、unpaid 和 page（每页 10 条），提供推荐人姓名（无推荐人返回 null）、最近登录、注册时间、推荐数、订单数、非取消订单总额及待支付订单数/金额；推荐人姓名查询限定同一 merchant_id；本商户内规范化 email 唯一、推荐人与费率校验；更新可提交可选 `userCode`，trim 后转大写、仅允许 `[0-9A-Z]{3,8}` 且全局唯一，省略则保持原推荐码；创建自动生成三位码，数据库冲突时重新生成 | customers / S-09 |
 | `PATCH /customers/{id}/status` | active、reason；锁客户行后更新，停用使旧 JWT 失效 | customers / S-09 |
 | `PUT /customers/{id}/password` | 新密码及确认、reason；线下交付，不回传摘要 | customers / S-09 |
 | `GET /customers/{id}/orders`、`GET /customers/{id}/orders/{orderId}` | 列表支持 status、paymentStatus、q、from、to、page 分页（每页 10 条）并返回订单商品；详情校验订单确属该客户 | customers / S-09 |
@@ -1185,7 +1185,7 @@ CSV 每个订单一行，全部有效包裹运单按包号顺序在运单单元�
 
 | 场景 | 预期与证据 | PRD 验收 |
 | --- | --- | --- |
-| 建号/身份 | 商家后台建号与商户开放时的邮箱自助注册并存；随机八位大写 Base36 code、比较不区分大小写、唯一冲突重试、软删除不重用；email/account 由应用 trim 并转为小写后唯一 | AC-01/21/23/29/30/39/40/68/74/96 |
+| 建号/身份 | 商家后台建号与商户开放时的邮箱自助注册并存；自动生成三位大写 Base36 code，生成前查库、冲突重试并由唯一索引兜底，商家编辑可改为 3～8 位，比较不区分大小写、软删除不重用；email/account 由应用 trim 并转为小写后唯一 | AC-01/21/23/29/30/39/40/68/74/96/97 |
 | JWT 与撤权 | 无 HttpSession/会话表；退出/改密/停用后旧 JWT 在下一请求失败；撤权后旧页 403，客户 token 不可调后台 | AC-02/39/51/60/74 |
 | 目录/定价 | 正品零价拒绝、空等级价回默认、赠品不开放客户采购、类目排序/停用生效 | AC-03～06/32/33/41 |
 | 报价与编号 | 同一 quoteToken 最多创建一个订单并返回 `QUOTE_ALREADY_USED`；订单号符合 `YYYYMMDD + 5 位数字` 且依靠唯一索引防止重复；运费或门槛变化造成实际运费变化时需重确认 | AC-07～10/65/68/73/76 |
@@ -1228,7 +1228,7 @@ CSV 每个订单一行，全部有效包裹运单按包号顺序在运单单元�
 
 | 原型来源 | 已核对逻辑 | 本方案对应 |
 | --- | --- | --- |
-| [customer/store.js](customer/store.js) | 共享 DemoStore、固定等级价、浏览器认证、地区运费与客户码生成 | 稳定客户 ID、服务端定价/JWT、按客户等级配置运费、八位随机 Base36 code |
+| [customer/store.js](customer/store.js) | 共享 DemoStore、固定等级价、浏览器认证、地区运费与客户码生成 | 稳定客户 ID、服务端定价/JWT、按客户等级配置运费、自动三位且可由商家改为 3～8 位的 Base36 code |
 | [客户登录](customer/login_register.html)、[商家登录](seller/login.html) | 原型提供已开通账号登录；正式商城按商户开关显示邮箱注册入口；统一错误、独立入口 | 3、7.2；客户/后台 audience 分离 |
 | [商品目录](customer/index.html) | renderCategories/renderCatalog、加车、库存与价格 | 类目启停排序由服务端控制；移除预购承诺；本人等级价格 |
 | [COA 目录](customer/coas.html) | coaRows/renderCoas，商品×证书展开、商品级字段优先 | 证书自身元数据；当前可售关联和完成快照文件使用固定公开 URL；完成时捕获快照 |

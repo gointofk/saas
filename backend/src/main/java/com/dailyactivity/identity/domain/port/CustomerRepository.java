@@ -18,6 +18,8 @@ public interface CustomerRepository {
 
     java.util.Optional<Long> lockActiveReferrerIdByCode(long merchantId, String code);
 
+    boolean codeExists(String code);
+
     boolean emailExists(long merchantId, String email);
 
     void update(long merchantId, long id, CustomerInput input, long actorId);
@@ -50,7 +52,11 @@ public interface CustomerRepository {
     }
 
     record CustomerInput(String email, String name, String passwordHash, String customerType, String priceTier,
-                         Long referrerId, BigDecimal commissionRate) {
+                         Long referrerId, BigDecimal commissionRate, String code) {
+        public CustomerInput(String email, String name, String passwordHash, String customerType, String priceTier,
+                             Long referrerId, BigDecimal commissionRate) {
+            this(email, name, passwordHash, customerType, priceTier, referrerId, commissionRate, null);
+        }
     }
 
     record ReferralCustomer(Customer customer, boolean currentRelation, long historicalRateCount,

@@ -386,7 +386,7 @@ async function runPending(key: string, action: () => Promise<unknown>) {
 const userModalOpen = ref(false)
 const userEditingId = ref<number | null>(null)
 const userSaving = ref(false)
-const userDraft = reactive({ email: '', name: '', password: '', confirmation: '', customerType: 'partner', priceTier: 'V1', referrerId: '', commissionRate: '0' as string | number })
+const userDraft = reactive({ email: '', name: '', userCode: '', password: '', confirmation: '', customerType: 'partner', priceTier: 'V1', referrerId: '', commissionRate: '0' as string | number })
 const referrerDropdownOpen = ref(false)
 const referrerSearch = ref('')
 const referrerOptions = ref<AnyRecord[]>([])
@@ -399,7 +399,7 @@ let referrerSearchTimer: number | undefined
 let referrerRequestSequence = 0
 const customerFormSubmitted = ref(false)
 const customerRequestError = ref('')
-const customerServerErrors = reactive({ email: '', name: '', password: '', confirmation: '', customerType: '', priceTier: '', referrerId: '', commissionRate: '' })
+const customerServerErrors = reactive({ email: '', name: '', userCode: '', password: '', confirmation: '', customerType: '', priceTier: '', referrerId: '', commissionRate: '' })
 const customerFormErrors = computed(() => {
   const editing = Boolean(userEditingId.value)
   const email = userDraft.email.trim()
@@ -409,6 +409,7 @@ const customerFormErrors = computed(() => {
   return {
     email: !email || email.length > 128 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? '请输入有效邮箱，最多 128 个字符。' : '',
     name: !userDraft.name.trim() || userDraft.name.trim().length > 100 ? '姓名必填，最多 100 个字符。' : '',
+    userCode: editing && !/^[0-9A-Z]{3,8}$/.test(userDraft.userCode.trim().toUpperCase()) ? '用户码须为 3～8 位字母或数字。' : '',
     password: !editing && !hasPassword ? '新增客户必须设置初始密码。' : hasPassword && (!userDraft.password.trim() || userDraft.password.length < 12 || userDraft.password.length > 64) ? '密码须为 12～64 个字符，且不能全为空格。' : '',
     confirmation: (!editing || hasPassword) && !userDraft.confirmation ? '请再次输入密码。' : userDraft.confirmation && userDraft.password !== userDraft.confirmation ? '两次输入的密码不一致。' : '',
     customerType: !['partner', 'regular'].includes(userDraft.customerType) ? '请选择客户类型。' : '',
@@ -432,7 +433,7 @@ function applyCustomerServerError(error: unknown) {
   if (!(error instanceof ApiRequestError)) return false
   const fieldNames: Partial<Record<string, CustomerField>> = {
     email: 'email', name: 'name', password: 'password', confirmation: 'confirmation',
-    customerType: 'customerType', priceTier: 'priceTier', referrerId: 'referrerId', commissionRate: 'commissionRate',
+    userCode: 'userCode', customerType: 'customerType', priceTier: 'priceTier', referrerId: 'referrerId', commissionRate: 'commissionRate',
   }
   for (const [name, message] of Object.entries(error.fields)) {
     const field = fieldNames[name]
@@ -443,6 +444,8 @@ function applyCustomerServerError(error: unknown) {
     CUSTOMER_EMAIL_EXISTS: ['email', '该邮箱已被其他客户使用，请更换邮箱。'],
     CUSTOMER_IDENTIFIER_EXISTS: ['email', '该邮箱已被其他客户使用，请更换邮箱。'],
     INVALID_CUSTOMER_NAME: ['name', '姓名必填，且不能超过 100 个字符。'],
+    INVALID_CUSTOMER_CODE: ['userCode', '用户码须为 3～8 位字母或数字。'],
+    CUSTOMER_CODE_EXISTS: ['userCode', '该用户码已被使用，请更换后再保存。'],
     INVALID_CUSTOMER_TYPE: ['customerType', '请选择有效的客户类型。'],
     INVALID_PRICE_TIER: ['priceTier', '请选择有效的客户等级。'],
     INVALID_PASSWORD: ['password', '密码须为 12～64 个字符，且不能全为空格。'],
@@ -2410,7 +2413,7 @@ async function saveUser() {
   const editing = Boolean(userEditingId.value)
   try {
     const referrerId = userDraft.referrerId ? Number(userDraft.referrerId) : null
-    const body = { ...userDraft, email: userDraft.email.trim().toLowerCase(), name: userDraft.name.trim(), referrerId, commissionRate: referrerId === null ? null : Number(userDraft.commissionRate) }
+    const body = { ...userDraft, email: userDraft.email.trim().toLowerCase(), name: userDraft.name.trim(), userCode: editing ? userDraft.userCode.trim().toUpperCase() : undefined, referrerId, commissionRate: referrerId === null ? null : Number(userDraft.commissionRate) }
     const path = userEditingId.value ? `/admin/customers/${userEditingId.value}` : '/admin/customers'
     await request(path, { method: userEditingId.value ? 'PUT' : 'POST', body: JSON.stringify(body) }, 'admin')
   } catch (error) {
@@ -2520,7 +2523,7 @@ function openUser(user?: AnyRecord) {
   customerFormSubmitted.value = false
   customerRequestError.value = ''
   clearCustomerServerErrors()
-  Object.assign(userDraft, { email: user?.email || '', name: user?.name || '', password: '', confirmation: '', customerType: user?.customerType || 'partner', priceTier: user?.priceTier || 'V1', referrerId: user?.referrerId ? String(user.referrerId) : '', commissionRate: user?.commissionRate == null ? '0' : String(user.commissionRate) })
+  Object.assign(userDraft, { email: user?.email || '', name: user?.name || '', userCode: user?.userCode || '', password: '', confirmation: '', customerType: user?.customerType || 'partner', priceTier: user?.priceTier || 'V1', referrerId: user?.referrerId ? String(user.referrerId) : '', commissionRate: user?.commissionRate == null ? '0' : String(user.commissionRate) })
   userModalOpen.value = true
   if (user?.referrerId) {
     const referrerId = Number(user.referrerId)
@@ -3584,6 +3587,10 @@ watch(adminSearch, () => {
         </label>
         <label class="form-group">{{ t('邮箱') }} <input v-model="userDraft.email" autocomplete="email" type="email" inputmode="email" maxlength="128" required :aria-invalid="customerFormSubmitted && Boolean(customerFieldError('email'))" @input="clearCustomerServerError('email')">
           <small v-if="customerFormSubmitted && customerFieldError('email')" class="field-error" role="alert">{{ t(customerFieldError('email')) }}</small>
+        </label>
+        <label v-if="userEditingId" class="form-group">{{ t('用户码（推荐码）') }} <input v-model="userDraft.userCode" autocomplete="off" autocapitalize="characters" minlength="3" maxlength="8" required :aria-invalid="customerFormSubmitted && Boolean(customerFieldError('userCode'))" @input="clearCustomerServerError('userCode')">
+          <small class="field-hint">{{ t('3～8 位 0–9、A–Z；保存时统一转为大写，客户可用作邀请码。') }}</small>
+          <small v-if="customerFormSubmitted && customerFieldError('userCode')" class="field-error" role="alert">{{ t(customerFieldError('userCode')) }}</small>
         </label>
         <label class="form-group">{{ t('客户类型') }} <select v-model="userDraft.customerType" required @change="clearCustomerServerError('customerType')"><option value="partner">{{ t('合作伙伴') }}</option><option value="regular">{{ t('固定客户') }}</option></select>
           <small v-if="customerFormSubmitted && customerFieldError('customerType')" class="field-error" role="alert">{{ t(customerFieldError('customerType')) }}</small>

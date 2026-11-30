@@ -14,6 +14,7 @@
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/common/HttpTrafficLoggingFilterTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/file/ParcelUploadTokenTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/file/PrdFileServiceTest.java
+/Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/identity/CustomerCodeGeneratorTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/identity/MemberServiceTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/identity/PrdIdentityBoundaryTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/identity/PrdReferralCollectedTest.java

@@ -29,7 +29,7 @@ export const chineseCustomerText: Record<string, string> = {
   'Enter a valid email address of at most 128 characters.': '请输入有效邮箱，最多 128 个字符。',
   'Enter a valid 6-digit verification code.': '请输入 6 位数字验证码。',
   'Invitation code (optional)': '邀请码（选填）',
-  'Invitation code must contain 8 letters or digits.': '邀请码须为 8 位字母或数字。',
+  'Invitation code must contain 3 to 8 letters or digits.': '邀请码须为 3～8 位字母或数字。',
   'Invitation code is invalid.': '邀请码无效，请检查后重试。',
   'Commission features are disabled for this merchant.': '该商城当前未启用佣金机制，不能使用邀请码。',
   'Name is required and must be at most 100 characters.': '姓名必填，最多 100 个字符。',

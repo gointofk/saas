@@ -444,6 +444,8 @@ export const englishSellerText: Record<string, string> = {
   "搜索用户码 / 姓名 / 邮箱…": "Search customer code / name / email…",
   "＋ 新增客户": "＋ Add customer",
   "用户码": "Customer code",
+  "用户码（推荐码）": "Customer code (referral code)",
+  "3～8 位 0–9、A–Z；保存时统一转为大写，客户可用作邀请码。": "3–8 letters or digits (0–9, A–Z). Saved in uppercase and usable as the customer invitation code.",
   "用户": "User",
   "推荐人": "Referrer",
   "最近登录": "Last sign-in",
@@ -916,6 +918,8 @@ export const englishSellerText: Record<string, string> = {
   "邮箱已被使用。": "Email is already in use.",
   "邮箱必须有效且不超过 128 个字符。": "Email must be valid and no longer than 128 characters.",
   "邮箱或用户码已被使用。": "Email or customer code is already in use.",
+  "用户码须为 3～8 位字母或数字。": "Customer code must contain 3 to 8 letters or digits.",
+  "该用户码已被使用，请更换后再保存。": "This customer code is already in use. Choose another.",
   "邮箱或密码不正确。": "Email or password is incorrect.",
   "每件正品都需要有效数量。": "Every regular item needs a valid quantity.",
   "文件内容不存在。": "File content not found.",
@@ -1069,5 +1073,7 @@ export const chineseSellerText: Record<string, string> = {
   "NetworkError when attempting to fetch resource.": "网络请求失败，请检查网络连接。",
   "Load failed": "网络请求失败，请检查网络连接。",
   "The test email could not be sent. Check the SMTP settings.": "测试邮件发送失败，请检查 SMTP 配置。",
-  "The merchant admin account is managed by the platform.": "商户 Admin 账号由平台管理。"
+  "The merchant admin account is managed by the platform.": "商户 Admin 账号由平台管理。",
+  "Customer code must contain 3 to 8 letters or digits.": "用户码须为 3～8 位字母或数字。",
+  "Customer code is already in use.": "该用户码已被使用，请更换后再保存。"
 }
