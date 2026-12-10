@@ -183,7 +183,6 @@
 .customer-modal .field-hint { color: var(--color-muted); font-size: 11px; font-weight: 400; }
 .customer-modal .field-error { color: #b42318; font-size: 11px; font-weight: 500; line-height: 1.45; }
 .customer-modal .customer-form-error { margin: -8px 0 16px; }
-.demo-seller-shell .customer-unpaid-amount { color: #b42318; }
 .demo-customer-shell .history-pagination, .demo-seller-shell .admin-pagination { display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 16px 20px; color: var(--color-muted); font-size: 12px; }
 .demo-customer-shell .history-pagination > div, .demo-seller-shell .admin-pagination > div { display: flex; gap: 6px; }
 .demo-customer-shell .history-pagination button, .demo-seller-shell .admin-pagination button { min-width: 34px; height: 34px; padding: 0 9px; border: 1px solid #ded8cc; border-radius: 7px; background: var(--color-surface); color: var(--color-ink); }

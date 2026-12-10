@@ -24,8 +24,9 @@ public class CustomerController {
     @GetMapping("/admin/customers")
     public PageResponse<Map<String, Object>> page(@RequestParam(required = false) String q, @RequestParam(required = false) Integer page,
                                                    @RequestParam(required = false) String customerType, @RequestParam(required = false) Boolean unpaid,
+                                                   @RequestParam(required = false) String sortBy, @RequestParam(required = false) String sortDirection,
                                                    HttpServletRequest r) {
-        return service.page(AuthSupport.principal(r, "seller"), q, page, customerType, unpaid);
+        return service.page(AuthSupport.principal(r, "seller"), q, page, customerType, unpaid, sortBy, sortDirection);
     }
 
     @RequireMenu("customers")

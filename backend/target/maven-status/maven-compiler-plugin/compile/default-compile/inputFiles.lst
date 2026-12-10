@@ -60,8 +60,11 @@
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/file/infrastructure/JdbcFileRepository.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/identity/api/AddressController.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/identity/api/CustomerController.java
+/Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/identity/api/CustomerRequestCountFilter.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/identity/api/MemberController.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/identity/application/AddressService.java
+/Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/identity/application/CustomerAccessCounter.java
+/Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/identity/application/CustomerAccessSyncService.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/identity/application/CustomerCodeGenerator.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/identity/application/CustomerRegistrationService.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/identity/application/CustomerRegistrationTransaction.java

@@ -39,10 +39,12 @@ test('editing shows the administrator and optional new-password fields in both l
   assert.match(html, /管理员新密码/)
   assert.match(html, /确认新密码/)
   assert.match(html, /留空则保持原密码/)
+  assert.match(html, /value="biotech"[^>]*>生物科技/)
   const english = (await form(merchant, 'en')).html
   assert.match(english, /New administrator password/)
   assert.match(english, /Confirm new password/)
   assert.match(english, /Leave blank to keep the current password/)
+  assert.match(english, /value="biotech"[^>]*>Biotech/)
 })
 
 test('blank passwords are omitted and mismatched passwords cannot issue a save request', async () => {

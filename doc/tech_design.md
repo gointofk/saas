@@ -2,8 +2,8 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 版本 / 日期 | V2.1 / 2026-11-07 |
-| 需求基线 | [prd_v1.md](prd_v1.md)，正文标注 V1.10；当前前端实现为 `frontend/src/App.vue` 单 SPA，客户/后台按 pathname 分区 |
+| 版本 / 日期 | V2.3 / 2026-12-10 |
+| 需求基线 | [prd_v1.md](prd_v1.md)，正文标注 V1.12；当前前端实现为 `frontend/src/App.vue` 单 SPA，客户/后台按 pathname 分区 |
 | 适用范围 | 商户目录与业务数据完全隔离的 SaaS 商城；低并发首版 |
 | 文档性质 | 可用于开发拆分、接口评审、数据库设计和验收的技术方案；不表示系统已经实现或测试通过 |
 | 规则优先级 | 本次用户技术要求 > PRD 已确认业务规则（B）> PRD 实施建议（E）> Demo 现状（D） |
@@ -29,7 +29,7 @@
 | Spring 组件 | Spring MVC、Validation、JDBC | 不包含 Spring Security 或 Actuator；认证使用自定义 Filter 和菜单拦截器 |
 | JWT / 密码 | JJWT 0.12.6、argon2-jvm 2.11 | 库负责标准签名/密码哈希，业务自行实现身份和权限，不自行发明加密算法 |
 | 数据访问 | Spring JDBC（JdbcTemplate / NamedParameterJdbcTemplate）+ 参数化 SQL | 显式 SQL，便于控制软删除、联合查询、行锁及统计；不采用自动级联删除 |
-| 数据库初始化 | Maven、全量 SQL 脚本 | 仅对全新空库执行 `doc/init_mysql56.sql`；既有数据库的索引升级由 `doc/upgrade_public_coa_indexes.sql` 人工执行；应用不负责建表或变更表结构 |
+| 数据库初始化 | Maven、全量 SQL 脚本 | 仅对全新空库执行 `doc/init_mysql56.sql`；既有数据库的表、字段和索引升级由 `doc/upgrade_*.sql` 人工执行；应用不负责建表或变更表结构 |
 | 数据库 | MySQL 5.6.51、InnoDB | utf8mb4_unicode_ci、COMPACT 行格式，按 767 字节索引上限设计 |
 | JDBC 驱动 | mysql:mysql-connector-java:8.0.27 | MySQL 官方 Connector/J；为 MySQL 5.6 显式锁版，com.mysql.cj.jdbc.Driver |
 | 前端 | Vue 3、TypeScript、Vite | 当前为一个同时承载客户侧和后台的 SPA；路由由 `App.vue` 根据 pathname 和 `history.pushState` 管理；依赖锁文件固定版本 |
@@ -46,7 +46,7 @@
 | --- | --- |
 | JWT 有效期 | 30 天，即 2,592,000 秒；exp=iat+2592000，允许时钟偏差 60 秒；不滑动续签、不使用 Refresh Token，过期重新登录 |
 | 退出 / 改密 | 提升账号认证版本，使该账号全部既有 JWT 失效；前端明确提示各端需重新登录 |
-| 密码 | 12～64 字符；新建和重置同规则；使用带独立盐的 Argon2id 密码摘要，不保存明文；首版不强制首次改密 |
+| 密码 | 客户密码 6～32 字符；其他账号密码由各自业务流程校验；使用带独立盐的 Argon2id 密码摘要，不保存明文；首版不强制首次改密 |
 | 文件 | COA 支持 PDF/JPEG/PNG，付款二维码支持 JPEG/PNG，订单履约图片支持 JPEG/PNG/GIF/BMP，快递面单另支持 PDF；订单附件单文件 ≤ 15 MiB，其他用途 ≤ 5 MiB；打包照片每包 1 张，面单每包最多 10 个 |
 | 订单商品 | 至少保留一件正品；后台新增正品/赠品须商品上架、类目启用；原订单已有行不加上架门禁 |
 | 审核后的赠品 | 与正品一起冻结，不允许增删或改数量、单价；待审核阶段按审核编辑规则处理 |
@@ -104,6 +104,8 @@ backend/
   src/main/resources/application-live.yml
 doc/
   init_mysql56.sql   # 完整空库初始化
+  upgrade_customer_registration.sql # 既有数据库的邮箱注册表、字段升级
+  upgrade_customer_request_count.sql # 既有数据库的客户日请求统计字段和索引升级
   upgrade_public_coa_indexes.sql # 既有数据库的单次人工索引升级
 frontend/
   src/App.vue        # 客户侧和后台页面、pathname 路由
@@ -202,6 +204,8 @@ frontend/
 
 登录入口执行基础频率限制：Nginx 按真实客户端 IP 限速，单应用内按规范化 email/account 和可信回环 Nginx 写入的客户端 IP 做短时失败计数；建议 5 分钟内 10 次失败后短时限制，返回 429。内存计数是防滥用状态，不是登录会话。错误凭证、不存在账号和禁用账号统一文案。首个拥有全部菜单权限的 seller 用户由一次性受控初始化创建，不提交默认密码。
 
+买家请求量只统计已通过 AuthFilter 且 `Principal.userType=customer` 的请求，包括业务失败响应，不统计登录前失败、商家或平台请求。请求结束阶段按小时写入当前进程的 `ConcurrentHashMap<customer_id, LongAdder>`；整点后切换新桶，下一小时批量把上一小时计数同步到 `user.daily_request_count` 和 `request_count_date`。同步时同一 UTC 日累加、跨日重置，并在新的访问时间晚于原值时更新 `last_login_at`，使客户列表的“最近访问”显示日期和当日请求次数。内存只保留当前小时及有限的待同步窗口，与请求总量和全天用户数无关；数据库不可用时保留有限窗口并记录错误，不阻塞请求链路。
+
 ### 3.4 商户上下文与平台身份（V1.9）
 
 买家 user.merchant_id 和卖家 seller.merchant_id 必填且不通过账号编辑改变；平台账号保存于 admin 表，不含 merchant_id，Java Principal/JWT 使用 merchantId=0 作为平台专属标识（不能作为全局业务查询范围）。平台 aud 固定为 platform，客户与卖家仍为 customer/admin。AuthFilter 同时校验实时账号、authVersion、商户状态、API 路径对应身份；平台仅能调用 /platform/**。
@@ -212,7 +216,7 @@ frontend/
 
 平台运营 API 可跨 merchant_id 聚合只读业务信息，并提供订单、买家和商户经营查询。所有 `/api/v1/platform/**` 响应设置 `Cache-Control: no-store`，包括认证过滤器直接返回的错误响应。全商户订单/买家分页、状态队列、审计和时间区间汇总使用按创建时间/状态排列的全局索引；商户限定查询继续使用现有 merchant_id 前缀索引。列表默认遮蔽订单/买家姓名和邮箱；读取详情必须 POST 访问用途（5～500 字），读取完整收件资料或买家联系资料须再次提交用途。详情读取与 `platform_data_access_event` 审计写入在同一事务；审计保存平台 admin ID、商户 ID、资源类型/ID、访问动作、用途和 UTC 时间，不保存被读取的联系方式。流量日志遮蔽平台搜索词 `q` 和访问用途 `purpose`。平台业务接口不修改订单、付款、买家账户、目录或资金事实，也不读取跨商户私有文件。Repository 对具体资源同时显式传入 merchant_id 和资源 ID；仅总览、经营分析、待处理统计和平台报表使用有意的全商户范围。商户停用不隐藏历史数据，但不会恢复该商户成员或买家的访问权限。
 
-创建商户、域名和主题配置、首管理员及其菜单和审计事件在同一事务提交；初始 seller 同时写入 `merchant_admin=1`，普通成员创建时写入 `merchant_admin=0`。平台编辑商户的 Update DTO 兼容新增可选 password/confirmation；两项均省略或为空串时不改密，否则校验 12～64 字符、非全空白且两次一致。MerchantService 在平台鉴权、商户行锁和 expectedUpdatedAt 检查后按 `merchant_admin=1` 定位初始管理员，再将商户配置、seller 密码摘要/auth_version 自增及 merchant_admin_password_reset 审计同事务提交；标记账号不存在或已软删除时不回退其他成员。改密 SQL 同时限定 merchant_id 和 seller.id，使用 Argon2id，只改变该账号密码与认证版本；账号状态、权限和其他账号不变。商户响应新增 administrator（id/account/name/active 或 null），只在平台商户管理返回，不含密码摘要；密码请求字段沿用日志脱敏，审计只记录目标 seller ID。商户更新以行锁和 expectedUpdatedAt 检查并发冲突，域名唯一索引防并发重复。`merchant.whatsapp_number` 可空，仅平台商户管理可更新；配置值须为国际格式 `+` 开头、7～15 位数字，可包含空格、括号、点和连字符，清空后买家端隐藏售后入口。公开商城配置返回该号码，买家端页脚及每笔订单将号码清洗为数字后生成 `https://wa.me/` 链接。`merchant.telegram_url` 可空，仅平台商户管理可更新；配置值须为 HTTPS，主机仅允许 `t.me` 或 `telegram.me`，不得携带用户信息、显式端口或空路径，清空后买家端隐藏 Telegram 入口；公开商城配置返回该链接，前端再次按相同主机白名单校验后生成页脚外链。merchant.domain 使用 ASCII、最长 253，规范化小写并去掉末尾点；应用要求创建/编辑时非空。新 Logo 由平台上传 JPEG/PNG 图片（最大 5 MiB），后端按图片魔数和解码结果校验后以随机 UUID 保存在 `app.file.root/merchant-logos/`，`merchant.logo_url` 保存 `/api/v1/files/merchant-logos/{uuid}/content`；商城通过公开只读接口读取该图片，Logo 不进入商户私有 `file_asset`，更换 Logo 使用新 UUID，旧图片保留以免破坏缓存中的引用。历史站点相对路径和 HTTPS Logo 地址仍可读取。theme 仅允许 classic/forest/editorial，禁止任意 CSS 或 URL 注入。主题文件按标识分开放在 frontend/src/styles/themes/：classic.css 保存现有买家端基础样式，forest.css 与 editorial.css 分别保存对应主题覆盖规则；通过 frontend/src/styles.css 统一按基础样式、主题覆盖的顺序导入。商户后台等非主题样式放在对应组件或公共样式中。
+创建商户、域名和主题配置、首管理员及其菜单和审计事件在同一事务提交；初始 seller 同时写入 `merchant_admin=1`，普通成员创建时写入 `merchant_admin=0`。平台编辑商户的 Update DTO 兼容新增可选 password/confirmation；两项均省略或为空串时不改密，否则校验 12～64 字符、非全空白且两次一致。MerchantService 在平台鉴权、商户行锁和 expectedUpdatedAt 检查后按 `merchant_admin=1` 定位初始管理员，再将商户配置、seller 密码摘要/auth_version 自增及 merchant_admin_password_reset 审计同事务提交；标记账号不存在或已软删除时不回退其他成员。改密 SQL 同时限定 merchant_id 和 seller.id，使用 Argon2id，只改变该账号密码与认证版本；账号状态、权限和其他账号不变。商户响应新增 administrator（id/account/name/active 或 null），只在平台商户管理返回，不含密码摘要；密码请求字段沿用日志脱敏，审计只记录目标 seller ID。商户更新以行锁和 expectedUpdatedAt 检查并发冲突，域名唯一索引防并发重复。`merchant.whatsapp_number` 可空，仅平台商户管理可更新；配置值须为国际格式 `+` 开头、7～15 位数字，可包含空格、括号、点和连字符，清空后买家端隐藏售后入口。公开商城配置返回该号码，买家端页脚及每笔订单将号码清洗为数字后生成 `https://wa.me/` 链接。`merchant.telegram_url` 可空，仅平台商户管理可更新；配置值须为 HTTPS，主机仅允许 `t.me` 或 `telegram.me`，不得携带用户信息、显式端口或空路径，清空后买家端隐藏 Telegram 入口；公开商城配置返回该链接，前端再次按相同主机白名单校验后生成页脚外链。merchant.domain 使用 ASCII、最长 253，规范化小写并去掉末尾点；应用要求创建/编辑时非空。新 Logo 由平台上传 JPEG/PNG 图片（最大 5 MiB），后端按图片魔数和解码结果校验后以随机 UUID 保存在 `app.file.root/merchant-logos/`，`merchant.logo_url` 保存 `/api/v1/files/merchant-logos/{uuid}/content`；商城通过公开只读接口读取该图片，Logo 不进入商户私有 `file_asset`，更换 Logo 使用新 UUID，旧图片保留以免破坏缓存中的引用。历史站点相对路径和 HTTPS Logo 地址仍可读取。theme 仅允许 classic/forest/editorial/biotech，禁止任意 CSS 或 URL 注入。主题文件按标识分开放在 frontend/src/styles/themes/：classic.css 保存现有买家端基础样式，forest.css、editorial.css 与 biotech.css 分别保存对应主题覆盖规则；通过 frontend/src/styles.css 统一按基础样式、主题覆盖的顺序导入。biotech 采用深色生物科技视觉，仅覆盖买家商城与登录页，不改变业务字段、价格、状态或权限，也不作用于商家后台和平台端。商户后台等非主题样式放在对应组件或公共样式中。
 
 平台运营页面包含经营总览、待处理订单、订单中心、买家中心、商户分析、商户管理和平台审计。平台界面同时使用 `.platform-console` 和商家后台 `.demo-seller-shell` 样式上下文，直接复用 `seller-theme.css` 的系统字体、颜色变量、232px 侧栏、72px 顶栏、14px 圆角卡片、胶囊按钮、表格、分页和弹窗；`frontend/src/styles/platform.css` 只维护平台专属布局与总览、详情、商户表单分区。登录页复用商家登录卡片样式；列表使用独立筛选卡片与数据卡片，复用 `SellerSearchField` 搜索刷新及 `CustomerDatePicker` 日期选择，选择日期后按当前筛选从第一页查询，日期仍按 UTC 边界传给平台 API。两端只共享展示样式和无身份组件，平台认证、商户范围与访问审计继续独立。内容区直接展示业务面板，不再重复显示页级说明文案；与侧栏和顶部栏的间距为桌面 16px、窄屏 12px。经营总览按交易概况、待处理订单、近七天趋势和商户/买家规模分组，分别标明累计金额、含取消记录的全部订单数、UTC 七天趋势及当前启用/全部账号数量。商户新增/编辑表单按基本信息、商城设置、管理员账号、注册与邮件分区，商城 Logo 使用上传控件并显示预览；标题、错误提示及保存操作固定在弹窗上下方，只有字段区滚动，SMTP 配置可折叠，开启注册或邮件校验失败时自动展开。列表、筛选、分页和弹窗统一控件与字号；760px 及以下按商家后台切换横向导航，总览及表单改为单列、筛选换行，宽表格在容器内滚动。待审核队列取 `audit_status='pending' AND order_status<>'cancelled'`，待核款队列取 `payment_status='pending_verification' AND order_status<>'cancelled'`，待履约队列取已审核且 `order_status IN ('pending','packed')`；这些是状态队列，不表示超过业务 SLA。经营总览金额统计未取消订单，趋势按 UTC 统计最近 7 天；商户分析默认最近 30 天，结束时间按开区间解释，区间收款金额按 `payment_receipt.verified_at` 统计实际核实到账时间，并排除当前已取消订单。平台订单、买家、商户 CSV 最多 10000 行，订单和买家导出仍遮蔽姓名与邮箱，并执行 CSV 公式注入防护。平台仍只读查看跨商户经营数据，不修改商户订单、付款、买家账户、目录或资金事实；商品、价格、库存、COA 和文件按商户隔离，所有目录 Repository 必须显式传入 merchantId。
 
@@ -333,7 +337,7 @@ Java 全部使用 `BigDecimal`，数据库金额 `DECIMAL(18,2)`、百分比 `DE
 
 买家 user 表仅保存商户、邮箱、姓名、密码、客户码、类型、等级、推荐关系、费率、状态和认证属性；seller 表保存商户、登录账号、姓名、密码、merchant_admin 标记、状态和认证属性；admin 表保存平台登录账号、姓名、密码、状态和认证属性。merchant_admin 默认 0，仅平台开通商户时创建的初始 seller 为 1。买家邮箱按 (merchant_id,email) 唯一，客户推荐码在 user 表全局唯一且长度为 3～8；seller.account 和 admin.account 分别在各自表内唯一，可使用相同账号名。三表无共用身份主表、无 user_type 列。客户业务 customer_id/referrer_id 指向 user.id；seller_permission.seller_id 只指向 seller.id。
 
-商家后台建号仍使用原客户服务并按商家提供的资料创建；自助注册使用相同的 `user` 表与唯一约束，固定 `customer_type=regular`，价格等级取注册事务锁定的商户 `customer_registration_default_tier`，立即启用并记录 `email_verified_at`。该配置由平台管理员按商户设置为 V1～V6，新商户默认为 V1。客户可选提交 3～8 位邀请码；佣金开启时按 Host 商户范围锁定查找有效 `user.code`，将其 ID 写入 `referrer_id`、`commission_rate=0`，邀请码不跨商户解析且不影响注册默认等级；无邀请码则保持无推荐人，佣金关闭时邀请码字段不展示且服务端拒绝非空值。邮箱由商家后台修改时清空该验证时间；现有商家创建账号不要求补验。每商户 SMTP 参数保存在 `merchant_email_settings`；密码以 AES-GCM 密文保存，公开商城配置及平台商户列表只返回是否已配置，不回传密文。`merchant.crypto_payment_enabled` 与 `merchant.online_payment_link_enabled` 分别控制客户可用的加密货币和线上链接方式，默认值分别为 1 和 0，由平台管理员在平台商户管理页维护；商家成员仅可维护具体收款渠道。
+商家后台建号仍使用原客户服务并按商家提供的资料创建；自助注册使用相同的 `user` 表与唯一约束，固定 `customer_type=regular`，价格等级取注册事务锁定的商户 `customer_registration_default_tier`，立即启用并记录 `email_verified_at`。该配置由平台管理员按商户设置为 V1～V6，新商户默认为 V1。佣金开启时邀请码为选填；填写时服务端按 Host 商户范围锁定查找有效（`active=1` 且 `deleted=0`）的 `user.code`，将其 ID 写入 `referrer_id`、`commission_rate=7.00`，邀请码不跨商户解析且不影响注册默认等级；留空时创建无推荐关系且佣金率为 NULL 的客户，停用客户的邀请码按无效处理。佣金关闭时邀请码字段不展示且服务端拒绝非空值。邮箱由商家后台修改时清空该验证时间；现有商家创建账号不要求补验。每商户 SMTP 参数保存在 `merchant_email_settings`；密码以 AES-GCM 密文保存，公开商城配置及平台商户列表只返回是否已配置，不回传密文。`merchant.crypto_payment_enabled` 与 `merchant.online_payment_link_enabled` 分别控制客户可用的加密货币和线上链接方式，默认值分别为 1 和 0，由平台管理员在平台商户管理页维护；商家成员仅可维护具体收款渠道。
 
 `customer_registration_challenge` 是短期认证数据，不是业务数据或会话表。每个商户/邮箱最多保留一条当前验证码摘要、有效期、重发时间、失败次数和消费时间；MySQL 行锁使并发验证码校验与账号创建串行。过期挑战由定时清理删除。
 
@@ -380,7 +384,7 @@ erDiagram
 
 | 表 | 业务字段 | 索引与约束 |
 | --- | --- | --- |
-| `user` | merchant_id、email(128)、name(100)、password_hash、code(8)、customer_type、price_tier、referrer_id、commission_rate、active、auth_version、last_login_at、审计与软删除 | U(merchant_id,email)、U(code)；邮箱小写，客户码大写，客户推荐只能指向同商户 user |
+| `user` | merchant_id、email(128)、name(100)、password_hash、code(8)、customer_type、price_tier、referrer_id、commission_rate、active、auth_version、last_login_at、daily_request_count、request_count_date、审计与软删除 | U(merchant_id,email)、U(code)、I(request_count_date,daily_request_count)；邮箱小写，客户码大写，客户推荐只能指向同商户 user；日请求计数仅由认证请求同步任务维护 |
 | `seller` | merchant_id、account(64)、name(100)、password_hash、merchant_admin(默认 0)、active、auth_version、last_login_at、审计与软删除 | U(account)，账号小写；平台创建商户时标记初始 seller，成员接口保护其资料和状态 |
 | `admin` | account(64)、name(100)、password_hash、active、auth_version、last_login_at、审计与软删除 | U(account)，账号小写；无 merchant_id，不进入商户成员管理 |
 | `seller_permission` | seller_id、menu_code、创建/修改时间、操作者 ID 与类型、deleted | U(seller_id,menu_code,deleted)，撤权软删除，重新授权新增行 |
@@ -713,7 +717,7 @@ allowedActions 由服务端计算，仅用于交互提示，不能替代命令�
 | `GET /customer/storefront` | 品牌信息及 `registrationEnabled`；不返回 SMTP 配置 | MERCHANT / C-01 |
 | `POST /customer/auth/login` | email/password → accessToken、expiresAt、客户基本资料；不回密码 | C-01 |
 | `POST /customer/auth/registration-code` | email；按请求 Host 商户发送一次性 6 位邮件码；无账号枚举 | C-01 |
-| `POST /customer/auth/register` | email/name/password/confirmation/verificationCode/inviteCode?；事务锁定 Host 商户并读取 `customer_registration_default_tier` 创建 `regular` 买家；邀请码为 3～8 位且须属于同商户启用客户，佣金开启时写入 `referrer_id` 且初始费率为 0，邀请码不影响价格等级；记录邮箱验证时间 | C-01 |
+| `POST /customer/auth/register` | email/name/password（6～32 字符）/confirmation/verificationCode/inviteCode（佣金开启时选填）；事务锁定 Host 商户并读取 `customer_registration_default_tier` 创建 `regular` 买家；填写邀请码时须为 3～8 位且属于同商户启用客户，写入 `referrer_id` 且默认佣金率为 7.00%，留空时不建立推荐关系；邀请码不影响价格等级；记录邮箱验证时间 | C-01 |
 | `POST /admin/auth/login` | account/password → 后台 token、身份、菜单 | S-01 |
 | `POST /{customer\|admin}/auth/logout` | 当前 Bearer；锁账号行并提升认证版本 | C-01 / S-01 |
 | `GET /{customer\|admin}/me` | 当前有效身份与基础信息；客户响应不含客户类型和定价等级 | AUTH |
@@ -775,9 +779,9 @@ allowedActions 由服务端计算，仅用于交互提示，不能替代命令�
 | `GET /commission-settlements/{id}` | 结算行详情：批次、订单、推荐人与被推荐客户、基数、费率、金额、结算时间、操作人和备注 | commissions / S-07 |
 | `GET /commissions/{accrualId}/settlement` | 从佣金列表的 accrualId 定位对应不可变结算行；用于已结算佣金详情 | commissions / S-07 |
 | `GET /bills`、`GET /bills/summary` | 列表按 type/status/q/from/to 分页；q 仅匹配账单号、订单号、客户名和邮箱；结果含邮箱及关联订单的 orderStatus/fulfillmentSummary；取消订单不进入列表；下单账单状态按 sales_order.payment_status 筛选，结佣账单按 billing_entry.status 筛选。summary 返回订单账单数、有效应收、待收、实收和待结/已结佣金汇总，不包含账单总数；日期按 order_created_at | bills / S-08 |
-| `GET/POST /customers`、`GET/PUT /customers/{id}` | 建号/客户资料；列表支持 q、customerType、unpaid 和 page（每页 10 条），提供推荐人姓名（无推荐人返回 null）、最近登录、注册时间、推荐数、订单数、非取消订单总额及待支付订单数/金额；推荐人姓名查询限定同一 merchant_id；本商户内规范化 email 唯一、推荐人与费率校验；更新可提交可选 `userCode`，trim 后转大写、仅允许 `[0-9A-Z]{3,8}` 且全局唯一，省略则保持原推荐码；创建自动生成三位码，数据库冲突时重新生成 | customers / S-09 |
+| `GET/POST /customers`、`GET/PUT /customers/{id}` | 建号/客户资料；创建密码须为 6～32 字符；列表支持 q、customerType、unpaid、sortBy（createdAt/lastLogin）、sortDirection（asc/desc）和 page（每页 10 条），提供推荐人姓名（无推荐人返回 null）、推荐人当前佣金率（佣金开启时返回，关闭时省略）、注册时间、最近访问时间、最近访问当日已同步请求次数、推荐数、订单数和待支付订单数；未访问客户的时间排序位于有效时间之后；列表不返回总金额和待支付金额，金额汇总仅在客户详情返回；推荐人姓名查询限定同一 merchant_id；本商户内规范化 email 唯一、推荐人与费率校验；更新可提交可选 `userCode`，trim 后转大写、仅允许 `[0-9A-Z]{3,8}` 且全局唯一，省略则保持原推荐码；创建自动生成三位码，数据库冲突时重新生成 | customers / S-09 |
 | `PATCH /customers/{id}/status` | active、reason；锁客户行后更新，停用使旧 JWT 失效 | customers / S-09 |
-| `PUT /customers/{id}/password` | 新密码及确认、reason；线下交付，不回传摘要 | customers / S-09 |
+| `PUT /customers/{id}/password` | 新密码（6～32 字符）及确认、reason；线下交付，不回传摘要 | customers / S-09 |
 | `GET /customers/{id}/orders`、`GET /customers/{id}/orders/{orderId}` | 列表支持 status、paymentStatus、q、from、to、page 分页（每页 10 条）并返回订单商品；详情校验订单确属该客户 | customers / S-09 |
 | `GET /customers/{id}/orders/summary` | 接收与列表相同的筛选条件，返回整组匹配数据的订单数、待支付订单数、有效总金额和待支付金额；`paymentStatus=payable` 合并 unpaid、pending_verification 与 partially_paid 并排除取消单 | customers / S-09 |
 | `GET /customers/{id}/referrals` | 直接推荐客户分页；返回用户码、姓名、邮箱、客户类型、佣金率、最近登录时间和注册时间，不返回其他客户数据 | customers / S-09 |
@@ -972,7 +976,7 @@ Nginx 不映射上传目录、不提供通用 `/files/` 静态 location。源站
 
 下单前报价变化展示原价/新价与运费变化，客户确认新报价后产生新命令键。提交中禁用重复点击；超时展示结果未知并查询原命令，不直接宣布失败。上传列表逐文件显示状态，失败附件不计入有效节点；提交前仍需后端验证。
 
-后台内容区桌面上边距和左右边距均为 16px，窄屏为 12px；顶部栏左右内边距与内容区对齐。订单管理列表不展示更新时间列，接口的 updatedAt 字段继续用于乐观冲突检查。订单管理点击订单号立即打开详情弹窗，调用已有 `/admin/orders/{id}` 接口；弹窗覆盖加载、失败重试和关闭状态，请求期间禁用订单号入口，关闭后不接收迟到结果，列表筛选和页码保留。商家端订单详情将服务端 status 标签置于顶部订单号旁，将 paymentStatus 标签通过付款记录组件的 status 插槽置于标题旁，移除独立状态行；取消订单隐藏支付标签，标题和标签支持窄屏换行。订单详情标题旁提供“复制订单”按钮，按整单快照复制订单号、收货人及联系方式、客户邮箱，以及所有商品 SKU 和数量；成功或失败在弹窗内提示，3 秒后自动清除。商品管理列表的赠品标签按服务端 `productType` 显示在名称旁，订单详情则按订单商品类型快照显示，不能仅根据零价推断。零价赠品客户只读，后台根据状态显示编辑能力。客户管理列表显示客户当前推荐人姓名；无推荐人时显示 `-`。客户管理页可从客户行打开该客户的订单记录和直接推荐客户分页；订单号进入客户归属校验后的订单详情。佣金列表的已结算行进入结算明细，佣金/账单关联订单进入同一后台订单详情。打包显示至少一图要求；发货仅运单号必填，承运商和面单选填；收货、完成仅确认。退出说明会使该账号各端登录失效。买家订单详情的运单复制使用图标按钮，复用现有详情复制图标样式并提供 aria-label/title，通过 copyValue 事件复用 Transaction ID 的 copyCustomerValue 与 CustomerNotice 临时提示，成功显示“运单号已复制”，失败沿用统一提示，3 秒后自动关闭。复制失败保留文本供手动复制；买家与商家在每个有运单号的包裹上提供“查询物流”入口，按该包运单号构造 17TRACK 链接，添加 `noopener noreferrer`，不发送地址、姓名或 JWT；站内不保存第三方实时物流轨迹。
+后台内容区桌面上边距和左右边距均为 16px，窄屏为 12px；顶部栏左右内边距与内容区对齐。订单管理列表不展示更新时间列，接口的 updatedAt 字段继续用于乐观冲突检查。订单管理点击订单号立即打开详情弹窗，调用已有 `/admin/orders/{id}` 接口；弹窗覆盖加载、失败重试和关闭状态，请求期间禁用订单号入口，关闭后不接收迟到结果，列表筛选和页码保留。商家端订单详情将服务端 status 标签置于顶部订单号旁，将 paymentStatus 标签通过付款记录组件的 status 插槽置于标题旁，移除独立状态行；取消订单隐藏支付标签，标题和标签支持窄屏换行。订单详情标题旁提供“复制订单”按钮，按整单快照复制订单号、收货人及联系方式、客户邮箱，以及所有商品 SKU 和数量；成功或失败在弹窗内提示，3 秒后自动清除。商品管理列表的赠品标签按服务端 `productType` 显示在名称旁，订单详情则按订单商品类型快照显示，不能仅根据零价推断。零价赠品客户只读，后台根据状态显示编辑能力。客户管理列表显示客户当前推荐人姓名，姓名下方以小字显示该客户当前佣金率，无推荐人时显示 `-`，佣金功能关闭时不显示费率；列表显示注册时间和“最近访问”，两者均支持升降序排序，“最近访问”第一行显示年月日，第二行显示访问次数，未访问客户排序在有效时间之后；列表不展示总金额和待支付金额列。客户管理页可从客户行打开该客户的订单记录和直接推荐客户分页；订单号进入客户归属校验后的订单详情。佣金列表的已结算行进入结算明细，佣金/账单关联订单进入同一后台订单详情。打包显示至少一图要求；发货仅运单号必填，承运商和面单选填；收货、完成仅确认。退出说明会使该账号各端登录失效。买家订单详情的运单复制使用图标按钮，复用现有详情复制图标样式并提供 aria-label/title，通过 copyValue 事件复用 Transaction ID 的 copyCustomerValue 与 CustomerNotice 临时提示，成功显示“运单号已复制”，失败沿用统一提示，3 秒后自动关闭。复制失败保留文本供手动复制；买家与商家在每个有运单号的包裹上提供“查询物流”入口，按该包运单号构造 17TRACK 链接，添加 `noopener noreferrer`，不发送地址、姓名或 JWT；站内不保存第三方实时物流轨迹。
 
 首版按 PRD 验证加载、空态、错误、冲突、无权限与键盘焦点；客户 375/768/1440、后台 1024/1440 宽度可操作。不得沿用预购/分开发货、银行卡或未实现自动支付的原型承诺。
 
@@ -1137,7 +1141,7 @@ URL 统一使用 jdbc:mysql 协议，驱动类为 com.mysql.cj.jdbc.Driver，连
 
 ### 11.4 初始化、备份与恢复
 
-经明确授权后，仅对全新空库执行 [init_mysql56.sql](init_mysql56.sql)。如需同时创建首个平台管理员，执行前在同一会话设置平台账号、姓名及 Argon2id 摘要变量；未设置时不创建账号。平台登录后创建商户及其首个卖家管理员。不提供默认密码，不由应用自动初始化。既有数据库如尚无 COA 公开查询索引，由管理员核对索引后人工执行 [upgrade_public_coa_indexes.sql](upgrade_public_coa_indexes.sql)；该文件不是自动迁移，本次未执行。使用本版本初始化脚本新建的数据库已有这些索引，不运行升级文件。
+经明确授权后，仅对全新空库执行 [init_mysql56.sql](init_mysql56.sql)。如需同时创建首个平台管理员，执行前在同一会话设置平台账号、姓名及 Argon2id 摘要变量；未设置时不创建账号。平台登录后创建商户及其首个卖家管理员。不提供默认密码，不由应用自动初始化。既有数据库如缺少邮箱注册表和字段，由管理员核对后人工执行 [upgrade_customer_registration.sql](upgrade_customer_registration.sql)；如缺少客户日请求统计字段，人工执行 [upgrade_customer_request_count.sql](upgrade_customer_request_count.sql)；如尚无 COA 公开查询索引，人工执行 [upgrade_public_coa_indexes.sql](upgrade_public_coa_indexes.sql)。上述文件均不是自动迁移，不由应用执行。使用本版本初始化脚本新建的数据库已包含这些表和字段，不运行升级文件。
 
 各商户分别准备自己的商品、库存、COA、客户和收款渠道后开放下单。商户按 V1～V6 保存六档非负 USD 基础运费，开通时六档均须配置；可选门槛留空关闭，非空门槛必须为正且最多两位小数。平台管理员在商户管理页维护。保存立即影响对应等级的新报价，旧报价提交时按当前门槛及报价商品小计校验实际运费，已创建订单始终保留运费快照；修改旧 app.store.shipping-fee 或重启应用不会更新商户运费。
 
@@ -1247,7 +1251,7 @@ CSV 每个订单一行，全部有效包裹运单按包号顺序在运单单元�
 
 ### 14.1 交付与执行范围
 
-脚本：[doc/init_mysql56.sql](init_mysql56.sql)。包含完整业务表、字段、必要索引及固定行；不含环境账号口令、模拟业务数据、可登录默认 seller 用户。文件清单使用 `file_asset` 表；JWT 不建会话存储表。平台访问审计表、平台查询索引、商户管理员标记和订单佣金开关快照均已包含在此初始化脚本中。项目没有通用增量迁移框架；`doc/upgrade_public_coa_indexes.sql`、`doc/upgrade_merchant_whatsapp.sql` 与 `doc/upgrade_merchant_telegram.sql` 是针对既有库的单次人工升级脚本，不由应用自动执行。
+脚本：[doc/init_mysql56.sql](init_mysql56.sql)。包含完整业务表、字段、必要索引及固定行；不含环境账号口令、模拟业务数据、可登录默认 seller 用户。文件清单使用 `file_asset` 表；JWT 不建会话存储表。平台访问审计表、平台查询索引、商户管理员标记和订单佣金开关快照均已包含在此初始化脚本中。项目没有通用增量迁移框架；`doc/upgrade_customer_registration.sql`、`doc/upgrade_customer_request_count.sql`、`doc/upgrade_public_coa_indexes.sql`、`doc/upgrade_merchant_whatsapp.sql` 与 `doc/upgrade_merchant_telegram.sql` 是针对既有库的单次人工升级脚本，不由应用自动执行。
 
 本系统尚未部署，不存在已有业务库或升级步骤。此脚本只对新建空业务库初始化，使用普通 CREATE TABLE 而非 IF NOT EXISTS，执行前确认目标库为空。不会执行 DROP、DELETE、TRUNCATE、REPLACE，也不会重置已有配置。若执行中断，不使用 mysql --force 继续；由部署人员清理未完成的空库后重新执行完整脚本。MySQL DDL 隐式提交，因此不是整个文件的原子事务。平台管理员仅在脚本执行前设置了有效账号、姓名和 Argon2id 摘要变量时创建。
 

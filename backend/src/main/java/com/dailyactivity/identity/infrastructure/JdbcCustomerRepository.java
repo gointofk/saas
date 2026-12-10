@@ -11,7 +11,9 @@ import org.springframework.stereotype.Repository;
 
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 @Repository
@@ -34,12 +36,17 @@ public class JdbcCustomerRepository implements CustomerRepository {
                 + "(SELECT COALESCE(SUM(o.total_amount),0) FROM sales_order o WHERE o.customer_id=u.id AND o.order_status<>'cancelled') total_amount,"
                 + "(SELECT COUNT(*) FROM sales_order o WHERE o.customer_id=u.id AND o.order_status<>'cancelled' AND o.payment_status IN ('unpaid','pending_verification','partially_paid')) unpaid_count,"
                 + "(SELECT COALESCE(SUM(o.total_amount-COALESCE((SELECT SUM(pr.received_amount) FROM payment_receipt pr WHERE pr.order_id=o.id),0)),0) FROM sales_order o WHERE o.customer_id=u.id AND o.order_status<>'cancelled' AND o.payment_status IN ('unpaid','pending_verification','partially_paid')) unpaid_amount,"
-                + "u.last_login_at,u.created_at";
+                + "u.last_login_at,u.daily_request_count,u.request_count_date,u.created_at";
     }
 
     @Override
-    public List<Customer> page(long merchantId, String q, String customerType, boolean unpaidOnly, int page) {
-        return jdbc.query(select() + filter(q, customerType, unpaidOnly) + " ORDER BY u.created_at DESC,u.id DESC LIMIT 10 OFFSET :offset", params(q, customerType).addValue("merchantId", merchantId).addValue("offset", (page - 1) * 10), (rs, row) -> customer(rs));
+    public List<Customer> page(long merchantId, String q, String customerType, boolean unpaidOnly,
+                               String sortBy, String sortDirection, int page) {
+        String direction = "asc".equals(sortDirection) ? "ASC" : "DESC";
+        String order = "lastLogin".equals(sortBy)
+                ? " ORDER BY (u.last_login_at IS NULL) ASC,u.last_login_at " + direction + ",u.id " + direction
+                : " ORDER BY u.created_at " + direction + ",u.id " + direction;
+        return jdbc.query(select() + filter(q, customerType, unpaidOnly) + order + " LIMIT 10 OFFSET :offset", params(q, customerType).addValue("merchantId", merchantId).addValue("offset", (page - 1) * 10), (rs, row) -> customer(rs));
     }
 
     @Override
@@ -64,14 +71,15 @@ public class JdbcCustomerRepository implements CustomerRepository {
     }
 
     @Override
-    public long createSelfRegistered(long merchantId, String email, String name, String passwordHash, String code, String priceTier, Long referrerId, Instant verifiedAt) {
+    public long createSelfRegistered(long merchantId, String email, String name, String passwordHash, String code, String priceTier,
+                                     Long referrerId, java.math.BigDecimal commissionRate, Instant verifiedAt) {
         try {
             KeyHolder h = new GeneratedKeyHolder();
             jdbc.update("INSERT INTO `user`(merchant_id,email,name,password_hash,code,customer_type,price_tier,active,referrer_id,commission_rate,email_verified_at,created_by_user_id,created_by_type,updated_by_user_id,updated_by_type) "
                             + "VALUES(:merchantId,:email,:name,:passwordHash,:code,'regular',:priceTier,1,:referrerId,:commissionRate,:verifiedAt,NULL,'registration',NULL,'registration')",
                     new MapSqlParameterSource("merchantId", merchantId).addValue("email", email).addValue("name", name)
                             .addValue("passwordHash", passwordHash).addValue("code", code).addValue("priceTier", priceTier).addValue("referrerId", referrerId)
-                            .addValue("commissionRate", referrerId == null ? null : java.math.BigDecimal.ZERO)
+                            .addValue("commissionRate", commissionRate)
                             .addValue("verifiedAt", Timestamp.from(verifiedAt)), h, new String[]{"id"});
             return h.getKey().longValue();
         } catch (DuplicateKeyException e) {
@@ -131,6 +139,25 @@ public class JdbcCustomerRepository implements CustomerRepository {
     public void setPassword(long merchantId, long id, String hash, long actor) {
         int n = jdbc.update("UPDATE `user` SET password_hash=:hash,auth_version=auth_version+1,updated_at=UTC_TIMESTAMP(6),updated_by_user_id=:actor,updated_by_type='seller' WHERE merchant_id=:merchantId AND id=:id AND deleted=0", new MapSqlParameterSource().addValue("merchantId", merchantId).addValue("id", id).addValue("hash", hash).addValue("actor", actor));
         if (n != 1) throw ApiException.notFound("Customer not found.");
+    }
+
+    @Override
+    public void addDailyRequestCounts(LocalDate requestDate, Instant accessedAt, Map<Long, Long> counts) {
+        if (counts == null || counts.isEmpty()) return;
+        org.springframework.jdbc.core.namedparam.SqlParameterSource[] batch = counts.entrySet().stream()
+                .filter(entry -> entry.getKey() != null && entry.getKey() > 0 && entry.getValue() != null && entry.getValue() > 0)
+                .map(entry -> new MapSqlParameterSource()
+                        .addValue("customerId", entry.getKey())
+                        .addValue("requestCount", entry.getValue())
+                        .addValue("requestDate", java.sql.Date.valueOf(requestDate))
+                        .addValue("accessedAt", Timestamp.from(accessedAt)))
+                .toArray(org.springframework.jdbc.core.namedparam.SqlParameterSource[]::new);
+        if (batch.length == 0) return;
+        jdbc.batchUpdate("UPDATE `user` SET daily_request_count=CASE WHEN request_count_date=:requestDate THEN daily_request_count+:requestCount ELSE :requestCount END,"
+                        + "request_count_date=:requestDate,"
+                        + "last_login_at=CASE WHEN last_login_at IS NULL OR last_login_at<:accessedAt THEN :accessedAt ELSE last_login_at END,"
+                        + "updated_at=UTC_TIMESTAMP(6) WHERE id=:customerId AND deleted=0",
+                batch);
     }
 
     @Override
@@ -212,11 +239,13 @@ public class JdbcCustomerRepository implements CustomerRepository {
     private Customer customer(java.sql.ResultSet r) throws java.sql.SQLException {
         Timestamp lastLogin = r.getTimestamp("last_login_at");
         Timestamp created = r.getTimestamp("created_at");
+        java.sql.Date requestCountDate = r.getDate("request_count_date");
         return new Customer(r.getLong("id"), r.getString("code"), r.getString("name"), r.getString("email"),
                 r.getString("customer_type"), r.getString("price_tier"), r.getBoolean("active"),
                 (Long) r.getObject("referrer_id"), r.getBigDecimal("commission_rate"), r.getLong("order_count"),
                 r.getLong("referral_count"), r.getBigDecimal("total_amount"), r.getLong("unpaid_count"),
                 r.getBigDecimal("unpaid_amount"), lastLogin == null ? null : lastLogin.toInstant(),
-                created == null ? null : created.toInstant(), r.getString("referrer_name"));
+                created == null ? null : created.toInstant(), r.getString("referrer_name"),
+                r.getLong("daily_request_count"), requestCountDate == null ? null : requestCountDate.toLocalDate());
     }
 }

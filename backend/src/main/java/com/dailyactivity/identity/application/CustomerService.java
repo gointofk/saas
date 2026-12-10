@@ -12,6 +12,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -19,6 +21,7 @@ import java.util.Map;
 
 @Service
 public class CustomerService {
+    private static final List<String> CUSTOMER_SORT_FIELDS = List.of("createdAt", "lastLogin");
     private final CustomerRepository customers;
     private final AccountService accounts;
     private final AccountRepository users;
@@ -30,15 +33,20 @@ public class CustomerService {
     }
 
     @Transactional(readOnly = true)
-    public PageResponse<Map<String, Object>> page(Principal p, String q, Integer page, String customerType, Boolean unpaid) {
+    public PageResponse<Map<String, Object>> page(Principal p, String q, Integer page, String customerType, Boolean unpaid,
+                                                   String sortBy, String sortDirection) {
         accounts.seller(p);
         boolean commissionEnabled = accounts.commissionEnabled(p.merchantId());
         String type = customerType == null || customerType.isBlank() || "all".equals(customerType) ? null : customerType;
         if (type != null && !List.of("partner", "regular").contains(type))
             throw ApiException.badRequest("INVALID_CUSTOMER_TYPE", "Customer type filter is invalid.");
+        String sort = sortBy == null || sortBy.isBlank() ? "createdAt" : sortBy;
+        if (!CUSTOMER_SORT_FIELDS.contains(sort))
+            throw ApiException.badRequest("INVALID_CUSTOMER_SORT", "Customer sort field is invalid.");
+        String direction = "asc".equalsIgnoreCase(sortDirection) ? "asc" : "desc";
         boolean unpaidOnly = Boolean.TRUE.equals(unpaid);
         int current = RequestValidation.page(page);
-        return PageResponse.of(customers.page(p.merchantId(), q, type, unpaidOnly, current).stream().map(c -> view(c, commissionEnabled)).toList(), current, customers.count(p.merchantId(), q, type, unpaidOnly));
+        return PageResponse.of(customers.page(p.merchantId(), q, type, unpaidOnly, sort, direction, current).stream().map(c -> view(c, commissionEnabled, false)).toList(), current, customers.count(p.merchantId(), q, type, unpaidOnly));
     }
 
     @Transactional(readOnly = true)
@@ -162,8 +170,8 @@ public class CustomerService {
             throw ApiException.badRequest("INVALID_PRICE_TIER", "Choose a valid customer price tier.");
         if (passwordRequired && !passwordProvided)
             throw ApiException.badRequest("INVALID_PASSWORD", "A customer password is required.");
-        if (passwordProvided && (r.password().length() < 12 || r.password().length() > 64))
-            throw ApiException.badRequest("INVALID_PASSWORD", "Password must be 12–64 characters.");
+        if (passwordProvided && (r.password().length() < 6 || r.password().length() > 32))
+            throw ApiException.badRequest("INVALID_PASSWORD", "Password must be 6–32 characters.");
         if (!passwordProvided && confirmationProvided)
             throw ApiException.badRequest("PASSWORD_CONFIRMATION_MISMATCH", "Password confirmation does not match.");
     }
@@ -200,6 +208,10 @@ public class CustomerService {
     }
 
     private Map<String, Object> view(CustomerRepository.Customer c, boolean commissionEnabled) {
+        return view(c, commissionEnabled, true);
+    }
+
+    private Map<String, Object> view(CustomerRepository.Customer c, boolean commissionEnabled, boolean includeAmounts) {
         Map<String, Object> v = new LinkedHashMap<>();
         v.put("id", c.id());
         v.put("userCode", c.code());
@@ -215,10 +227,14 @@ public class CustomerService {
             v.put("commissionRate", c.commissionRate());
             v.put("referralCount", c.referralCount());
         }
-        v.put("totalAmount", c.totalAmount());
         v.put("unpaidCount", c.unpaidCount());
-        v.put("unpaidAmount", c.unpaidAmount());
+        if (includeAmounts) {
+            v.put("totalAmount", c.totalAmount());
+            v.put("unpaidAmount", c.unpaidAmount());
+        }
         v.put("lastLogin", c.lastLoginAt());
+        LocalDate lastLoginDate = c.lastLoginAt() == null ? null : c.lastLoginAt().atZone(ZoneOffset.UTC).toLocalDate();
+        v.put("requestCount", lastLoginDate != null && lastLoginDate.equals(c.requestCountDate()) ? c.dailyRequestCount() : 0);
         v.put("createdAt", c.createdAt());
         return v;
     }

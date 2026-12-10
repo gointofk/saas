@@ -88,6 +88,7 @@ com/dailyactivity/commission/application/CommissionService$SettlementRequest.cla
 com/dailyactivity/file/api/FileController.class
 com/dailyactivity/identity/domain/port/AddressRepository$Address.class
 com/dailyactivity/order/domain/port/ParcelRepository$ParcelItemRow.class
+com/dailyactivity/identity/api/CustomerRequestCountFilter.class
 com/dailyactivity/auth/domain/port/AccountRepository.class
 com/dailyactivity/merchant/infrastructure/MailSecretCipher.class
 com/dailyactivity/catalog/domain/port/QuantityPriceRepository.class
@@ -129,6 +130,7 @@ com/dailyactivity/cart/domain/port/CartRepository.class
 com/dailyactivity/auth/api/RequireMenu.class
 com/dailyactivity/export/application/ExportService$ExportFile.class
 com/dailyactivity/certificate/domain/port/CertificateRepository$ProductDetail.class
+com/dailyactivity/identity/application/CustomerAccessSyncService.class
 com/dailyactivity/cart/domain/port/CartRepository$CartLine.class
 com/dailyactivity/export/infrastructure/JdbcExportRepository.class
 com/dailyactivity/config/QuoteProperties.class
@@ -136,6 +138,7 @@ com/dailyactivity/export/application/ExportService$ExportPreview.class
 com/dailyactivity/order/application/OrderParcelService$PackRequest.class
 com/dailyactivity/identity/infrastructure/JdbcAddressRepository.class
 com/dailyactivity/identity/application/CustomerService.class
+com/dailyactivity/identity/application/CustomerAccessCounter$Window.class
 com/dailyactivity/auth/api/AuthController$RegistrationCodeRequest.class
 com/dailyactivity/platform/domain/port/PlatformOperationsRepository$OrderFilter.class
 com/dailyactivity/auth/domain/Account.class
@@ -149,6 +152,7 @@ com/dailyactivity/order/application/OrderParcelService$PackParcel.class
 com/dailyactivity/identity/domain/port/CustomerRepository$Customer.class
 com/dailyactivity/platform/application/PlatformOperationsService$ExportRequest.class
 com/dailyactivity/export/domain/port/ExportRepository.class
+com/dailyactivity/identity/application/CustomerAccessCounter.class
 com/dailyactivity/identity/domain/port/CustomerRegistrationRepository$Challenge.class
 com/dailyactivity/config/FileProperties.class
 com/dailyactivity/merchant/application/StorefrontService.class

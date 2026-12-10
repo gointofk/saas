@@ -11,8 +11,8 @@ public final class PasswordHasher {
     }
 
     public static String hash(String raw) {
-        if (raw == null || raw.length() < 12 || raw.length() > 64)
-            throw new IllegalArgumentException("Password must be 12–64 characters.");
+        if (raw == null || raw.length() < 6 || raw.length() > 32)
+            throw new IllegalArgumentException("Password must be 6–32 characters.");
 
         char[] value = raw.toCharArray();
         try {
@@ -33,6 +33,6 @@ public final class PasswordHasher {
     }
 
     public static void main(String[] s) {
-        System.out.println(hash("xu0123456789"));
+        System.out.println(hash("xu0156"));
     }
 }

@@ -62,13 +62,14 @@ public class CustomerRegistrationService {
 
     public void register(long merchantId, String emailInput, String nameInput, String password, String confirmation,
                          String verificationCode, String inviteCode, String clientIp) {
-        requireRegistrationOpen(merchant(merchantId));
+        MerchantRepository.Merchant merchant = merchant(merchantId);
+        requireRegistrationOpen(merchant);
         String email = normalizeEmail(emailInput);
         String name = nameInput == null ? "" : nameInput.trim();
         if (name.isBlank() || name.length() > 100)
             throw ApiException.badRequest("INVALID_CUSTOMER_NAME", "Name is required and must be no longer than 100 characters.");
-        if (password == null || password.length() < 12 || password.length() > 64 || password.isBlank())
-            throw ApiException.badRequest("INVALID_PASSWORD", "Password must be 12–64 characters.");
+        if (password == null || password.length() < 6 || password.length() > 32 || password.isBlank())
+            throw ApiException.badRequest("INVALID_PASSWORD", "Password must be 6–32 characters.");
         if (!password.equals(confirmation))
             throw ApiException.badRequest("PASSWORD_CONFIRMATION_MISMATCH", "Password confirmation does not match.");
         if (verificationCode == null || !verificationCode.matches("[0-9]{6}"))

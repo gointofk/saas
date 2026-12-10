@@ -7,12 +7,16 @@ com/dailyactivity/auth/application/LoginRateLimiterTest$MutableClock.class
 com/dailyactivity/merchant/PrdMerchantIsolationTest.class
 com/dailyactivity/order/OrderParcelServiceTest.class
 com/dailyactivity/order/PrdOrderReturnToAuditTest.class
+com/dailyactivity/identity/CustomerRegistrationTest.class
 com/dailyactivity/support/TestFileServiceConfiguration$1.class
 com/dailyactivity/catalog/PrdQuantityPricingTest.class
 com/dailyactivity/order/OrderReturnToAuditServiceTest.class
 com/dailyactivity/billing/PrdBillingAndReportingTest.class
+com/dailyactivity/identity/application/CustomerAccessCounterTest$RecordingSyncService.class
 com/dailyactivity/auth/MenuAuthorizationInterceptorTest$TestHandler.class
 com/dailyactivity/merchant/MerchantAuthorizationTest.class
+com/dailyactivity/auth/PasswordHasherPolicyTest.class
+com/dailyactivity/identity/api/CustomerRequestCountFilterTest.class
 com/dailyactivity/order/OrderQuantityPricingTest.class
 com/dailyactivity/commission/PrdCommissionTest.class
 com/dailyactivity/identity/PrdIdentityBoundaryTest.class
@@ -24,6 +28,7 @@ com/dailyactivity/order/OrderParcelServiceTest$MemoryParcels.class
 com/dailyactivity/certificate/PrdCertificateTest.class
 com/dailyactivity/catalog/PrdCatalogAdministrationTest.class
 com/dailyactivity/payment/PrdPaymentChannelTest.class
+com/dailyactivity/identity/application/CustomerAccessCounterTest$MutableClock.class
 com/dailyactivity/support/PrdTestFixture$Scenario.class
 com/dailyactivity/auth/api/TrustedClientIpResolverTest.class
 com/dailyactivity/support/TestFileServiceConfiguration.class
@@ -37,8 +42,10 @@ com/dailyactivity/order/PrdOrderBoundaryTest.class
 com/dailyactivity/order/PrdOrderAuditTest.class
 com/dailyactivity/auth/MenuAuthorizationInterceptorTest$MemberHandler.class
 com/dailyactivity/order/PrdOrderLifecycleTest.class
+com/dailyactivity/identity/application/CustomerAccessCounterTest.class
 com/dailyactivity/order/PrdOrderParcelTest.class
 com/dailyactivity/order/PrdOrderDiscountTest.class
+com/dailyactivity/identity/api/CustomerRequestCountFilterTest$RecordingCounter.class
 com/dailyactivity/order/JdbcOrderRepositoryTest.class
 com/dailyactivity/file/PrdFileServiceTest.class
 com/dailyactivity/catalog/QuantityPricingTest.class
@@ -48,6 +55,7 @@ com/dailyactivity/identity/CustomerCodeGeneratorTest.class
 com/dailyactivity/catalog/PrdCatalogAndCartTest.class
 com/dailyactivity/order/PrdOrderPaymentTest.class
 com/dailyactivity/auth/MenuAuthorizationInterceptorTest.class
+com/dailyactivity/common/GlobalExceptionHandlerTest.class
 com/dailyactivity/auth/application/LoginRateLimiterTest.class
 com/dailyactivity/merchant/MerchantTokenTest.class
 com/dailyactivity/merchant/StorefrontSecurityTest.class

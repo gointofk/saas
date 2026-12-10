@@ -2,11 +2,14 @@ package com.dailyactivity.identity.domain.port;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 public interface CustomerRepository {
-    List<Customer> page(long merchantId, String query, String customerType, boolean unpaidOnly, int page);
+    List<Customer> page(long merchantId, String query, String customerType, boolean unpaidOnly,
+                        String sortBy, String sortDirection, int page);
 
     long count(long merchantId, String query, String customerType, boolean unpaidOnly);
 
@@ -14,7 +17,8 @@ public interface CustomerRepository {
 
     long create(long merchantId, CustomerInput input, String code, long actorId);
 
-    long createSelfRegistered(long merchantId, String email, String name, String passwordHash, String code, String priceTier, Long referrerId, Instant verifiedAt);
+    long createSelfRegistered(long merchantId, String email, String name, String passwordHash, String code, String priceTier,
+                              Long referrerId, BigDecimal commissionRate, Instant verifiedAt);
 
     java.util.Optional<Long> lockActiveReferrerIdByCode(long merchantId, String code);
 
@@ -27,6 +31,8 @@ public interface CustomerRepository {
     void setActive(long merchantId, long id, boolean active, long actorId);
 
     void setPassword(long merchantId, long id, String passwordHash, long actorId);
+
+    void addDailyRequestCounts(LocalDate requestDate, Instant accessedAt, Map<Long, Long> counts);
 
     List<Customer> directReferrals(long merchantId, long referrerId);
 
@@ -41,7 +47,16 @@ public interface CustomerRepository {
     record Customer(long id, String code, String name, String email, String customerType, String priceTier,
                     boolean active, Long referrerId, BigDecimal commissionRate, long orderCount,
                     long referralCount, BigDecimal totalAmount, long unpaidCount, BigDecimal unpaidAmount,
-                    Instant lastLoginAt, Instant createdAt, String referrerName) {
+                    Instant lastLoginAt, Instant createdAt, String referrerName, long dailyRequestCount,
+                    LocalDate requestCountDate) {
+        public Customer(long id, String code, String name, String email, String customerType, String priceTier,
+                        boolean active, Long referrerId, BigDecimal commissionRate, long orderCount,
+                        long referralCount, BigDecimal totalAmount, long unpaidCount, BigDecimal unpaidAmount,
+                        Instant lastLoginAt, Instant createdAt, String referrerName) {
+            this(id, code, name, email, customerType, priceTier, active, referrerId, commissionRate, orderCount,
+                    referralCount, totalAmount, unpaidCount, unpaidAmount, lastLoginAt, createdAt, referrerName, 0, null);
+        }
+
         public Customer(long id, String code, String name, String email, String customerType, String priceTier,
                         boolean active, Long referrerId, BigDecimal commissionRate, long orderCount,
                         long referralCount, BigDecimal totalAmount, long unpaidCount, BigDecimal unpaidAmount,

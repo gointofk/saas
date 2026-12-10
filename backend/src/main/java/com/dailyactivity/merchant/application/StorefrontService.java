@@ -26,7 +26,7 @@ public class StorefrontService {
         } catch (IllegalArgumentException e) { throw ApiException.badRequest("INVALID_DOMAIN","Enter a hostname without scheme, port or path."); }
     }
     public static void validateBranding(String logo, String theme) {
-        if (!Set.of("classic","forest","editorial").contains(theme == null ? "" : theme)) throw ApiException.badRequest("INVALID_THEME","Select an available theme.");
+        if (!Set.of("classic","forest","editorial","biotech").contains(theme == null ? "" : theme)) throw ApiException.badRequest("INVALID_THEME","Select an available theme.");
         try {
             URI uri=URI.create(logo == null ? "" : logo);
             boolean local=logo != null && logo.startsWith("/") && !logo.startsWith("//") && !logo.contains("\\") && !uri.isAbsolute();

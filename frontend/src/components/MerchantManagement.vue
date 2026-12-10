@@ -211,7 +211,7 @@ onMounted(() => load())
                       </div>
                     </div>
                   </div>
-                  <label class="form-group merchant-field-wide">{{ t('商城样式') }}<select v-model="draft.theme"><option value="classic">{{ t('经典') }}</option><option value="forest">{{ t('森林') }}</option><option value="editorial">{{ t('简约目录') }}</option></select></label>
+                  <label class="form-group merchant-field-wide">{{ t('商城样式') }}<select v-model="draft.theme"><option value="classic">{{ t('经典') }}</option><option value="forest">{{ t('森林') }}</option><option value="editorial">{{ t('简约目录') }}</option><option value="biotech">{{ t('生物科技') }}</option></select></label>
                   <label class="form-group merchant-field-wide">{{ t('售后 WhatsApp 号码') }}<input v-model="draft.whatsappNumber" type="tel" maxlength="32" autocomplete="tel" placeholder="+852 6506 5690"><small>{{ t('留空则买家端不显示售后入口。请输入带国家/地区代码的号码。') }}</small></label>
                   <label class="form-group merchant-field-wide">{{ t('Telegram 链接') }}<input v-model="draft.telegramUrl" type="url" maxlength="512" autocomplete="off" placeholder="https://t.me/yourchannel"><small>{{ t('留空则买家端不显示 Telegram 入口。仅支持 t.me 或 telegram.me 的 HTTPS 链接。') }}</small></label>
                 </div>
@@ -269,7 +269,7 @@ onMounted(() => load())
                   <label class="checkbox-field"><input v-model="draft.registrationEnabled" type="checkbox" @change="registrationChanged">{{ t('开放注册') }}</label>
                 </div>
                 <label class="form-group">{{ t('新注册客户默认价格等级') }}<select v-model="draft.registrationDefaultTier"><option v-for="tier in registrationTiers" :key="tier" :value="tier">{{ tier }}</option></select></label>
-                <p class="merchant-mail-test-hint">{{ t('该等级用于自助注册客户；填写邀请码只建立推荐关系，不改变等级。') }}</p>
+                <p class="merchant-mail-test-hint">{{ t('该等级用于自助注册客户；邀请码选填，填写有效邀请码后会建立推荐关系并默认设置 7% 佣金率，不改变等级。') }}</p>
                 <details class="merchant-mail-settings" :open="mailExpanded" @toggle="toggleMail">
                   <summary><span>{{ t('邮件发送设置') }}</span><small>{{ editing?.mailSettings?.passwordConfigured ? t('已保存配置') : t('尚未配置') }}</small></summary>
                   <div class="merchant-mail-body">

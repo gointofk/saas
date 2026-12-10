@@ -18,6 +18,7 @@ import FloatingWhatsApp from './components/FloatingWhatsApp.vue'
 import CustomerDatePicker from './components/CustomerDatePicker.vue'
 import CustomerNotice from './components/CustomerNotice.vue'
 import LoginScreen from './components/LoginScreen.vue'
+import CustomerAboutPage from './components/CustomerAboutPage.vue'
 import CustomerCertificatesPage from './components/CustomerCertificatesPage.vue'
 import CustomerAccountPage from './components/CustomerAccountPage.vue'
 import CustomerCheckoutPage from './components/CustomerCheckoutPage.vue'
@@ -410,7 +411,7 @@ const customerFormErrors = computed(() => {
     email: !email || email.length > 128 || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ? '请输入有效邮箱，最多 128 个字符。' : '',
     name: !userDraft.name.trim() || userDraft.name.trim().length > 100 ? '姓名必填，最多 100 个字符。' : '',
     userCode: editing && !/^[0-9A-Z]{3,8}$/.test(userDraft.userCode.trim().toUpperCase()) ? '用户码须为 3～8 位字母或数字。' : '',
-    password: !editing && !hasPassword ? '新增客户必须设置初始密码。' : hasPassword && (!userDraft.password.trim() || userDraft.password.length < 12 || userDraft.password.length > 64) ? '密码须为 12～64 个字符，且不能全为空格。' : '',
+    password: !editing && !hasPassword ? '新增客户必须设置初始密码。' : hasPassword && (!userDraft.password.trim() || userDraft.password.length < 6 || userDraft.password.length > 32) ? '密码须为 6～32 个字符，且不能全为空格。' : '',
     confirmation: (!editing || hasPassword) && !userDraft.confirmation ? '请再次输入密码。' : userDraft.confirmation && userDraft.password !== userDraft.confirmation ? '两次输入的密码不一致。' : '',
     customerType: !['partner', 'regular'].includes(userDraft.customerType) ? '请选择客户类型。' : '',
     priceTier: !['V1', 'V2', 'V3', 'V4', 'V5', 'V6'].includes(userDraft.priceTier) ? '请选择客户等级。' : '',
@@ -448,7 +449,7 @@ function applyCustomerServerError(error: unknown) {
     CUSTOMER_CODE_EXISTS: ['userCode', '该用户码已被使用，请更换后再保存。'],
     INVALID_CUSTOMER_TYPE: ['customerType', '请选择有效的客户类型。'],
     INVALID_PRICE_TIER: ['priceTier', '请选择有效的客户等级。'],
-    INVALID_PASSWORD: ['password', '密码须为 12～64 个字符，且不能全为空格。'],
+    INVALID_PASSWORD: ['password', '密码须为 6～32 个字符，且不能全为空格。'],
     PASSWORD_CONFIRMATION_MISMATCH: ['confirmation', '两次输入的密码不一致，请重新确认。'],
     INVALID_REFERRER: ['referrerId', '所选推荐人无效，请重新选择。'],
     SELF_REFERRAL: ['referrerId', '不能选择客户本人作为推荐人。'],
@@ -476,6 +477,7 @@ const adminProductStatus = ref('all')
 const adminCategoryFilter = ref('all')
 const adminUserType = ref('all')
 const adminUserPayment = ref('all')
+const adminCustomerSort = ref<{ by: 'createdAt' | 'lastLogin'; direction: 'asc' | 'desc' }>({ by: 'createdAt', direction: 'desc' })
 const adminSelectedIds = ref<number[]>([])
 const parcelManagerOrderId = ref<number | null>(null)
 const paymentConfirmOpen = ref(false)
@@ -811,6 +813,12 @@ function setAdminCustomerPage(page: number) {
   void loadAdminPage()
 }
 
+function toggleCustomerSort(by: 'createdAt' | 'lastLogin') {
+  adminCustomerSort.value = { by, direction: adminCustomerSort.value.by === by && adminCustomerSort.value.direction === 'asc' ? 'desc' : 'asc' }
+  adminCustomerPage.value = 1
+  void loadAdminPage()
+}
+
 function searchAdminCustomers() {
   if (adminCustomerSearchTimer !== undefined) window.clearTimeout(adminCustomerSearchTimer)
   adminCustomerSearchTimer = window.setTimeout(applyAdminCustomerSearch, 250)
@@ -859,6 +867,11 @@ function formatDateTime(value: unknown) {
   const locale = language.value === 'zh-CN' ? 'zh-CN' : 'en-US'
   const time = new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(date)
   return `${formatDate(date)} ${time}`
+}
+
+function formatCommissionRate(value: number | string | null | undefined) {
+  const rate = Number(value)
+  return Number.isFinite(rate) ? `${rate}%` : ''
 }
 
 function orderItemNames(order: CustomerOrder) {
@@ -931,7 +944,7 @@ async function copyOrderDetails() {
   }
 }
 
-const pageTitle = computed(() => t(({ products: 'Products', certificates: 'Certificates of Analysis', cart: 'Shopping Cart', orders: 'Order History', referrals: 'Referrals & Commission', account: 'My Account', security: 'Security' }[customerPage.value] || 'Products')))
+const pageTitle = computed(() => t(({ products: 'Products', about: 'About Us', certificates: 'Certificates of Analysis', cart: 'Shopping Cart', orders: 'Order History', referrals: 'Referrals & Commission', account: 'My Account', security: 'Security' }[customerPage.value] || 'Products')))
 const cartCount = computed(() => cart.value.items.reduce((sum, item) => sum + item.quantity, 0))
 const cartProductQuantities = computed<Record<number, number | null>>(() => ({
   ...Object.fromEntries(cart.value.items.map(item => [item.productId, item.quantity])),
@@ -1916,7 +1929,11 @@ async function loadAdminPage() {
       adminProducts.value = products
     }
     if (adminPage.value === 'customers') {
-      const query = new URLSearchParams({ page: String(adminCustomerPage.value) })
+      const query = new URLSearchParams({
+        page: String(adminCustomerPage.value),
+        sortBy: adminCustomerSort.value.by,
+        sortDirection: adminCustomerSort.value.direction,
+      })
       if (adminSearch.value.trim()) query.set('q', adminSearch.value.trim())
       if (adminUserType.value !== 'all') query.set('customerType', adminUserType.value)
       if (adminUserPayment.value === 'unpaid') query.set('unpaid', 'true')
@@ -3071,6 +3088,11 @@ watch(adminSearch, () => {
       @update:product-search="productSearch = $event"
       @update-cart-quantity="updateCatalogCartQuantity"
     />
+    <CustomerAboutPage
+      v-else-if="customerPage === 'about'"
+      :t="t"
+      @navigate="goCustomer"
+    />
     <CustomerCertificatesPage
       v-else-if="customerPage === 'certificates'"
       :items="certificates"
@@ -3459,19 +3481,24 @@ watch(adminSearch, () => {
             </div>
             <div class="card-body table-wrap">
               <table class="admin-table">
-                <thead><tr><th>{{ t('用户码') }}</th><th>{{ t('用户') }}</th><th>{{ t('推荐人') }}</th><th>{{ t('客户类型') }}</th><th>{{ t('最近登录') }}</th><th v-if="currentMerchant?.commissionEnabled">{{ t('推荐数') }}</th><th>{{ t('订单总数') }}</th><th>{{ t('总金额') }}</th><th>{{ t('待支付订单') }}</th><th>{{ t('待支付金额') }}</th><th>{{ t('操作') }}</th></tr></thead>
+                <thead><tr><th>{{ t('用户码') }}</th><th>{{ t('用户') }}</th><th>{{ t('推荐人') }}</th><th>{{ t('客户类型') }}</th><th><button class="table-sort-button" @click="toggleCustomerSort('createdAt')">{{ t('注册时间') }} {{ adminCustomerSort.by === 'createdAt' ? (adminCustomerSort.direction === 'asc' ? '↑' : '↓') : '↕' }}</button></th><th><button class="table-sort-button" @click="toggleCustomerSort('lastLogin')">{{ t('最近访问') }} {{ adminCustomerSort.by === 'lastLogin' ? (adminCustomerSort.direction === 'asc' ? '↑' : '↓') : '↕' }}</button></th><th v-if="currentMerchant?.commissionEnabled">{{ t('推荐数') }}</th><th>{{ t('订单总数') }}</th><th>{{ t('待支付订单') }}</th><th>{{ t('操作') }}</th></tr></thead>
                 <tbody>
                   <tr v-for="item in adminCustomers.items" :key="item.id">
                     <td><div class="customer-code-cell"><span class="customer-tier-mark">{{ item.priceTier || 'V1' }}</span><span>{{ item.userCode }}</span></div></td>
                     <td><strong>{{ item.name }}</strong><small>{{ item.email }}</small></td>
-                    <td>{{ item.referrerName || '-' }}</td>
+                    <td>
+                      <template v-if="item.referrerName">
+                        <span>{{ item.referrerName }}</span>
+                        <small v-if="item.commissionRate != null" class="customer-referrer-rate">{{ t('佣金率') }} {{ formatCommissionRate(item.commissionRate) }}</small>
+                      </template>
+                      <span v-else>-</span>
+                    </td>
                     <td>{{ item.customerType === 'partner' ? t('合作伙伴') : t('固定客户') }}</td>
-                    <td>{{ formatDateTime(item.lastLogin) }}</td>
+                    <td>{{ formatDate(item.createdAt) }}</td>
+                    <td><span>{{ formatDate(item.lastLogin) }}</span><small>{{ t('访问次数') }} {{ item.requestCount || 0 }}</small></td>
                     <td v-if="currentMerchant?.commissionEnabled"><button class="link-button" type="button" :aria-label="t('查看 {0} 推荐的客户', [item.name])" @click="openCustomerReferrals(item)">{{ item.referralCount || 0 }}</button></td>
                     <td><button class="link-button" type="button" :aria-label="t('查看 {0} 的订单记录', [item.name])" @click="openCustomerOrders(item, 1, true)">{{ item.orderCount || 0 }}</button></td>
-                    <td>{{ money(item.totalAmount) }}</td>
                     <td><button class="link-button" type="button" :aria-label="t('查看 {0} 的待支付订单', [item.name])" @click="openCustomerOrders(item, 1, true, 'payable')">{{ item.unpaidCount || 0 }}</button></td>
-                    <td><strong :class="{ 'customer-unpaid-amount': Number(item.unpaidAmount) > 0 }">{{ money(item.unpaidAmount) }}</strong></td>
                     <td><button class="link-button" @click="openUser(item)">{{ t('编辑') }}</button><button class="link-button" @click="toggleUser(item)">{{ item.active ? t('禁用') : t('启用') }}</button></td>
                   </tr>
                 </tbody>
@@ -3599,11 +3626,11 @@ watch(adminSearch, () => {
           <small v-if="customerFormSubmitted && customerFieldError('priceTier')" class="field-error" role="alert">{{ t(customerFieldError('priceTier')) }}</small>
         </label>
         <label class="form-group">{{ userEditingId ? t('重置密码（选填）') : t('初始密码') }}
-          <input v-model="userDraft.password" autocomplete="new-password" type="password" :required="!userEditingId" minlength="12" maxlength="64" :aria-invalid="customerFormSubmitted && Boolean(customerFieldError('password'))" @input="clearCustomerServerError('password')">
-          <small class="field-hint">{{ userEditingId ? t('留空则保持原密码；设置新密码时须为 12～64 个字符。') : t('必填，须为 12～64 个字符。') }}</small>
+          <input v-model="userDraft.password" autocomplete="new-password" type="password" :required="!userEditingId" minlength="6" maxlength="32" :aria-invalid="customerFormSubmitted && Boolean(customerFieldError('password'))" @input="clearCustomerServerError('password')">
+          <small class="field-hint">{{ userEditingId ? t('留空则保持原密码；设置新密码时须为 6～32 个字符。') : t('必填，须为 6～32 个字符。') }}</small>
           <small v-if="customerFormSubmitted && customerFieldError('password')" class="field-error" role="alert">{{ t(customerFieldError('password')) }}</small>
         </label>
-        <label class="form-group">{{ t('确认密码') }} <input v-model="userDraft.confirmation" autocomplete="new-password" type="password" :required="!userEditingId || Boolean(userDraft.password)" :aria-invalid="customerFormSubmitted && Boolean(customerFieldError('confirmation'))" @input="clearCustomerServerError('confirmation')">
+        <label class="form-group">{{ t('确认密码') }} <input v-model="userDraft.confirmation" autocomplete="new-password" type="password" :required="!userEditingId || Boolean(userDraft.password)" minlength="6" maxlength="32" :aria-invalid="customerFormSubmitted && Boolean(customerFieldError('confirmation'))" @input="clearCustomerServerError('confirmation')">
           <small v-if="customerFormSubmitted && customerFieldError('confirmation')" class="field-error" role="alert">{{ t(customerFieldError('confirmation')) }}</small>
         </label>
         <template v-if="currentMerchant?.commissionEnabled">

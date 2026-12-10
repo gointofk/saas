@@ -331,7 +331,7 @@
   .demo-seller-shell #panel-users .customer-add-button { flex: 0 0 auto; margin-left: auto; }
   .demo-seller-shell #panel-users .customer-code-cell { display: flex; align-items: center; gap: 8px; }
   .demo-seller-shell #panel-users .customer-tier-mark { display: inline-flex; min-width: 30px; height: 22px; align-items: center; justify-content: center; padding: 0 6px; border-radius: 6px; background: #eaf3ff; color: #06c; font-size: 10px; font-weight: 650; }
-  .demo-seller-shell #panel-users .customer-unpaid-amount { color: #b42318; }
+  .demo-seller-shell #panel-users .customer-referrer-rate { display: block; margin-top: 4px; color: #6e6e73; font-size: 12px; }
   .demo-seller-shell #panel-users .customer-pagination { border-top: 1px solid #e5e5ea; }
   .customer-details-modal .customer-order-filter-card { display: grid; gap: 10px; margin-bottom: 16px; padding: 12px 20px; }
   .customer-details-modal .customer-order-filter-card > .filter-row { display: flex; align-items: center; flex-wrap: nowrap; gap: 16px; }

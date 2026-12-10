@@ -223,8 +223,8 @@
 .customer-header .brand { display: inline-flex; align-items: center; gap: 12px; color: var(--color-ink); }
 .customer-header .brand-name { font-size: 24px; font-weight: 600; }
 .customer-nav { display: flex; align-items: center; gap: 24px; }
-.customer-nav button { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 8px 0; border: 0; background: transparent; color: var(--color-ink); font-size: 14px; font-weight: 500; }
-.customer-nav button:hover, .customer-nav button.active { color: var(--color-primary); }
+.customer-nav button, .customer-nav .nav-link { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 8px 0; border: 0; background: transparent; color: var(--color-ink); font-size: 14px; font-weight: 500; text-decoration: none; }
+.customer-nav button:hover, .customer-nav button.active, .customer-nav .nav-link:hover { color: var(--color-primary); }
 .customer-nav .nav-icon { width: 16px; height: 16px; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.7; }
 .customer-nav .signout-btn { padding: 0 14px; border: 1px solid var(--color-line); border-radius: 9px; color: var(--color-primary); font-weight: 700; }
 .customer-nav .signout-btn:hover { background: var(--color-primary); color: var(--color-surface); }

@@ -118,6 +118,8 @@ CREATE TABLE `user` (
   auth_version BIGINT NOT NULL DEFAULT 0,
   email_verified_at DATETIME(6) NULL,
   last_login_at DATETIME(6) NULL,
+  daily_request_count BIGINT UNSIGNED NOT NULL DEFAULT 0,
+  request_count_date DATE NULL,
   created_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
   updated_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6) ON UPDATE CURRENT_TIMESTAMP(6),
   created_by_user_id BIGINT NULL,
@@ -130,6 +132,7 @@ CREATE TABLE `user` (
   KEY idx_user_merchant_created(merchant_id,deleted,created_at,id),
   KEY idx_user_active(deleted,active,id), KEY idx_user_referrer(referrer_id,deleted,id),
   KEY idx_user_customer_type(deleted,customer_type,id), KEY idx_user_last_login(deleted,last_login_at,id),
+  KEY idx_user_request_count(request_count_date,daily_request_count),
   KEY idx_platform_user_created(created_at,id)
 ) ENGINE=InnoDB ROW_FORMAT=COMPACT DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 

@@ -198,6 +198,62 @@ test('member management keeps designated managers read-only for every operator',
   }
 })
 
+test('customer management shows the commission rate below the referrer and last visit count', async () => {
+  storage.set('dailyactivity.admin.language', 'zh-CN')
+  const customer = {
+    id: 21, userCode: 'REF001', name: 'Customer', email: 'customer@example.test', referrerName: 'Referrer',
+    referrerId: 22, commissionRate: '5.00', customerType: 'regular', priceTier: 'V1', active: true,
+    orderCount: 0, referralCount: 0, totalAmount: 0, unpaidCount: 0, unpaidAmount: 0, requestCount: 6,
+    lastLogin: '2026-10-27T13:45:00Z', createdAt: '2026-10-20T00:00:00Z',
+  }
+  const html = await renderApp(state => {
+    state.loggedIn.value = true
+    state.adminPermissions.value = permissions
+    state.adminPage.value = 'customers'
+    state.adminCustomers.value = { items: [customer], page: 1, total: 1, totalPages: 1 }
+  })
+  const row = html.match(/<tr>[\s\S]*?<\/tr>/g).find(item => item.includes('customer@example.test'))
+  const header = html.match(/<thead><tr>[\s\S]*?<\/tr><\/thead>/)?.[0] || ''
+  assert.match(html, /最近访问/)
+  assert.match(header, /<button class="table-sort-button"[^>]*>注册时间/)
+  assert.match(header, /<button class="table-sort-button"[^>]*>最近访问/)
+  assert.doesNotMatch(header, /总金额|待支付金额/)
+  assert.equal((header.match(/table-sort-button/g) || []).length, 2)
+  assert.match(row, /Referrer/)
+  assert.match(row, /<small[^>]*class="customer-referrer-rate"[^>]*>.*佣金率 5%/)
+  assert.match(row, /2026-10-20/)
+  assert.match(row, /2026-10-27/)
+  assert.match(row, /访问次数 6/)
+  assert.doesNotMatch(row, /13:45/)
+})
+
+test('seller customer forms enforce the 6-32 character password policy', async () => {
+  storage.set('dailyactivity.admin.language', 'en')
+  let state
+  const html = await renderApp(current => {
+    state = current
+    current.loggedIn.value = true
+    current.adminPermissions.value = permissions
+    current.adminPage.value = 'customers'
+    current.openUser()
+  })
+  assert.match(html, /Initial password/)
+  assert.match(html, /<input[^>]*minlength="6"[^>]*maxlength="32"/)
+  assert.match(visibleText(html), /Required, 6–32 characters\./)
+
+  state.userDraft.password = '12345'
+  state.userDraft.confirmation = '12345'
+  assert.match(state.customerFormErrors.value.password, /6～32/)
+
+  state.userDraft.password = '123456'
+  state.userDraft.confirmation = '123456'
+  assert.equal(state.customerFormErrors.value.password, '')
+
+  state.userDraft.password = 'x'.repeat(33)
+  state.userDraft.confirmation = 'x'.repeat(33)
+  assert.match(state.customerFormErrors.value.password, /6～32/)
+})
+
 test('member pagination reaches later managers and isolates server search from other pages', async () => {
   storage.set('dailyactivity.admin.language', 'en')
   storage.set('dailyactivity.admin.token', 'test-only-token')

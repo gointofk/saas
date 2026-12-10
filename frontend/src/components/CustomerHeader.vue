@@ -1,5 +1,10 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+import { telegramJoinUrl } from '../lib/customer-support'
 import { storefrontBrand } from '../lib/storefront'
+
+const telegramHref = computed(() => telegramJoinUrl(storefrontBrand.telegramUrl))
+
 defineProps<{
   activePage: string
   cartCount: number
@@ -25,6 +30,9 @@ const emit = defineEmits<{
       <button type="button" :class="{ active: activePage === 'products' }" :aria-current="activePage === 'products' ? 'page' : undefined" @click="emit('navigate', 'products')">
         <svg class="nav-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>{{ t('Product') }}
       </button>
+      <button type="button" :class="{ active: activePage === 'about' }" :aria-current="activePage === 'about' ? 'page' : undefined" @click="emit('navigate', 'about')">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 3h6M10 3v6l-4.5 9a2 2 0 0 0 1.8 3h9.4a2 2 0 0 0 1.8-3L14 9V3"/><path d="M7.8 14h8.4"/></svg>{{ t('About Us') }}
+      </button>
       <button type="button" :class="{ active: activePage === 'certificates' }" :aria-current="activePage === 'certificates' ? 'page' : undefined" @click="emit('navigate', 'certificates')">
         <svg class="nav-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 3.5h8l4 4V20.5H6z"/><path d="M14 3.5v4h4M9 12h6M9 16h6"/></svg>{{ t('View COAs') }}
       </button>
@@ -37,6 +45,9 @@ const emit = defineEmits<{
       <button type="button" :class="{ active: activePage === 'orders' }" :aria-current="activePage === 'orders' ? 'page' : undefined" @click="emit('navigate', 'orders')">
         <svg class="nav-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3 2"/></svg>{{ t('Order History') }}
       </button>
+      <a v-if="telegramHref" class="nav-link join-group-link" :href="telegramHref" target="_blank" rel="noopener noreferrer">
+        <svg class="nav-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m3.5 11.5 16-7-4.1 14-4.2-5.2-3.2 3-.7-4.6-3.8-1.9Z"/><path d="m7.3 11.7 8.1-4"/></svg>{{ t('JOIN GROUP') }}
+      </a>
       <button class="signout-btn" type="button" @click="emit('signOut')">
         <svg class="nav-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M10 4H5v16h5M14 8l4 4-4 4M9 12h9"/></svg>{{ t('Sign out') }}
       </button>

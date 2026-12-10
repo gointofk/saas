@@ -3,6 +3,7 @@ package com.dailyactivity.identity;
 import com.dailyactivity.auth.application.AccountService;
 import com.dailyactivity.common.ApiException;
 import com.dailyactivity.identity.application.AddressService;
+import com.dailyactivity.identity.application.CustomerAccessSyncService;
 import com.dailyactivity.identity.application.CustomerService;
 import com.dailyactivity.identity.application.MemberService;
 import com.dailyactivity.support.PrdDatabaseTest;
@@ -12,8 +13,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -28,6 +35,9 @@ class PrdIdentityBoundaryTest extends PrdDatabaseTest {
 
     @Autowired
     private CustomerService customers;
+
+    @Autowired
+    private CustomerAccessSyncService accessSync;
 
     @Autowired
     private MemberService members;
@@ -61,6 +71,63 @@ class PrdIdentityBoundaryTest extends PrdDatabaseTest {
                 "shippingFee", "shippingFees",
                 "shipping_fee_v1", "shipping_fee_v2", "shipping_fee_v3",
                 "shipping_fee_v4", "shipping_fee_v5", "shipping_fee_v6");
+    }
+
+    @Test
+    @DisplayName("买家访问计数按日累加并更新最近访问时间")
+    void customerAccessSyncAccumulatesDailyCountAndUpdatesLastLogin() {
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        Instant firstAccess = Instant.now().minusSeconds(60);
+
+        accessSync.sync(today, firstAccess, Map.of(data.customerId(), 2L));
+        accessSync.sync(today, firstAccess.plusSeconds(30), Map.of(data.customerId(), 3L));
+
+        Map<String, Object> customer = customers.get(seller(), data.customerId());
+        assertThat(customer).containsEntry("requestCount", 5L);
+        assertThat((Instant) customer.get("lastLogin"))
+                .isAfterOrEqualTo(firstAccess)
+                .satisfies(value -> assertThat(value.atZone(ZoneOffset.UTC).toLocalDate()).isEqualTo(today));
+    }
+
+    @Test
+    @DisplayName("客户列表按注册时间和最近访问排序，未访问客户始终排在最后")
+    void customerListSortsByRegistrationAndLastVisit() {
+        String token = UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT);
+        Instant referrerCreated = Instant.parse("2026-01-01T00:00:00Z");
+        Instant customerCreated = Instant.parse("2026-02-01T00:00:00Z");
+        Instant thirdCreated = Instant.parse("2026-03-01T00:00:00Z");
+        Instant referrerVisited = Instant.parse("2026-03-01T12:00:00Z");
+        Instant customerVisited = Instant.parse("2026-04-01T12:00:00Z");
+        jdbc.update("UPDATE `user` SET name=?,created_at=?,last_login_at=? WHERE id=?",
+                "Sort " + token + " Referrer", Timestamp.from(referrerCreated), Timestamp.from(referrerVisited), data.referrerId());
+        jdbc.update("UPDATE `user` SET name=?,created_at=?,last_login_at=? WHERE id=?",
+                "Sort " + token + " Customer", Timestamp.from(customerCreated), Timestamp.from(customerVisited), data.customerId());
+        String thirdEmail = "sort-" + token.toLowerCase(Locale.ROOT) + "@test.local";
+        jdbc.update("INSERT INTO `user`(merchant_id,email,name,password_hash,code,customer_type,price_tier,active,auth_version,created_at,created_by_user_id,updated_by_user_id) "
+                        + "VALUES(?,?,?,?,?,'regular','V1',1,0,?,?,?)",
+                data.customer().merchantId(), thirdEmail, "Sort " + token + " Never", "test-hash", token,
+                Timestamp.from(thirdCreated), data.sellerId(), data.sellerId());
+        long thirdId = jdbc.queryForObject("SELECT id FROM `user` WHERE merchant_id=? AND email=?",
+                Long.class, data.customer().merchantId(), thirdEmail);
+
+        assertThat(customers.page(seller(), token, 1, null, false, "createdAt", "asc").items())
+                .extracting(item -> ((Number) item.get("id")).longValue())
+                .containsExactly(data.referrerId(), data.customerId(), thirdId);
+        assertThat(customers.page(seller(), token, 1, null, false, "lastLogin", "asc").items())
+                .extracting(item -> ((Number) item.get("id")).longValue())
+                .containsExactly(data.referrerId(), data.customerId(), thirdId);
+        assertThat(customers.page(seller(), token, 1, null, false, "lastLogin", "desc").items())
+                .extracting(item -> ((Number) item.get("id")).longValue())
+                .containsExactly(data.customerId(), data.referrerId(), thirdId);
+    }
+
+    @Test
+    @DisplayName("客户列表拒绝未支持的排序字段")
+    void customerListRejectsUnknownSortField() {
+        assertThatThrownBy(() -> customers.page(seller(), null, 1, null, false, "email", "asc"))
+                .isInstanceOf(ApiException.class)
+                .extracting("code")
+                .isEqualTo("INVALID_CUSTOMER_SORT");
     }
 
     @Test

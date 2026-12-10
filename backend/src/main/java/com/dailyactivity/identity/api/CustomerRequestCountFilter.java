@@ -1,0 +1,40 @@
+package com.dailyactivity.identity.api;
+
+import com.dailyactivity.auth.api.AuthFilter;
+import com.dailyactivity.auth.domain.Principal;
+import com.dailyactivity.identity.application.CustomerAccessCounter;
+import jakarta.servlet.FilterChain;
+import jakarta.servlet.ServletException;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import org.springframework.core.Ordered;
+import org.springframework.core.annotation.Order;
+import org.springframework.stereotype.Component;
+import org.springframework.web.filter.OncePerRequestFilter;
+
+import java.io.IOException;
+
+/**
+ * Counts every authenticated buyer request, including failed business
+ * responses. The principal is resolved by the inner AuthFilter.
+ */
+@Component
+@Order(Ordered.HIGHEST_PRECEDENCE + 10)
+public class CustomerRequestCountFilter extends OncePerRequestFilter {
+    private final CustomerAccessCounter counter;
+
+    public CustomerRequestCountFilter(CustomerAccessCounter counter) {
+        this.counter = counter;
+    }
+
+    @Override
+    protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)
+            throws ServletException, IOException {
+        try {
+            chain.doFilter(request, response);
+        } finally {
+            Object value = request.getAttribute(AuthFilter.PRINCIPAL_ATTRIBUTE);
+            if (value instanceof Principal principal && principal.customer()) counter.record(principal.userId());
+        }
+    }
+}

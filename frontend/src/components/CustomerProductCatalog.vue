@@ -100,16 +100,18 @@ function subtotal(product: CustomerProduct): number | null {
         <h1>We are a peptide source factory, specializing in bulk peptide orders.</h1>
         <p>We take 100% responsibility for product quality, logistics transportation and customs‑clearance issues.</p>
       </div>
-      <svg class="catalog-promise-visual" viewBox="0 0 320 220" fill="none" aria-hidden="true" focusable="false">
-        <path d="M44 151 90 92l49 27 45-66 48 50 44-38" />
-        <path d="m90 92 17-56m32 83 14 59m31-125 58-17m-10 67 9 59m35-97 30 23" />
-        <circle cx="44" cy="151" r="10" /><circle cx="90" cy="92" r="13" />
-        <circle cx="107" cy="36" r="7" /><circle cx="139" cy="119" r="11" />
-        <circle cx="153" cy="178" r="8" /><circle cx="184" cy="53" r="14" />
-        <circle cx="242" cy="36" r="8" /><circle cx="232" cy="103" r="12" />
-        <circle cx="241" cy="162" r="7" /><circle cx="276" cy="65" r="11" />
-        <circle cx="306" cy="88" r="6" />
-      </svg>
+      <div class="catalog-promise-visual-frame" aria-hidden="true">
+        <svg class="catalog-promise-visual" viewBox="0 0 320 220" fill="none" aria-hidden="true" focusable="false">
+          <path d="M44 151 90 92l49 27 45-66 48 50 44-38" />
+          <path d="m90 92 17-56m32 83 14 59m31-125 58-17m-10 67 9 59m35-97 30 23" />
+          <circle cx="44" cy="151" r="10" /><circle cx="90" cy="92" r="13" />
+          <circle cx="107" cy="36" r="7" /><circle cx="139" cy="119" r="11" />
+          <circle cx="153" cy="178" r="8" /><circle cx="184" cy="53" r="14" />
+          <circle cx="242" cy="36" r="8" /><circle cx="232" cy="103" r="12" />
+          <circle cx="241" cy="162" r="7" /><circle cx="276" cy="65" r="11" />
+          <circle cx="306" cy="88" r="6" />
+        </svg>
+      </div>
     </section>
     <section class="catalog-frame">
       <div class="catalog-filter-row">
@@ -206,6 +208,7 @@ function subtotal(product: CustomerProduct): number | null {
 </template>
 
 <style scoped>
+.catalog-promise-visual-frame { display: contents; }
 .product-quantity-prices { border-top: 1px solid var(--color-line); margin-top: 14px; padding-top: 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .product-quantity-prices p { margin: 0 0 8px; color: #667a72; }
 .product-quantity-prices div { display: flex; justify-content: space-between; gap: 12px; margin: 6px 0; padding: 5px 7px; border-radius: 5px; }

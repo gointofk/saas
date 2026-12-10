@@ -9,6 +9,7 @@ import com.dailyactivity.merchant.domain.port.MerchantRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.time.Instant;
@@ -16,6 +17,7 @@ import java.util.Locale;
 
 @Service
 public class CustomerRegistrationTransaction {
+    private static final BigDecimal DEFAULT_REFERRED_COMMISSION_RATE = new BigDecimal("7.00");
     private final CustomerRegistrationRepository challenges;
     private final CustomerRepository customers;
     private final MerchantRepository merchants;
@@ -51,12 +53,13 @@ public class CustomerRegistrationTransaction {
         if (!merchant.active()) throw ApiException.forbidden("This storefront is unavailable.");
         if (!merchant.registrationEnabled()) throw ApiException.forbidden("Customer registration is not available for this storefront.");
         Long referrerId = resolveReferrer(merchantId, inviteCode, merchant.commissionEnabled());
+        BigDecimal commissionRate = referrerId == null ? null : DEFAULT_REFERRED_COMMISSION_RATE;
         String passwordHash = com.dailyactivity.auth.infrastructure.PasswordHasher.hash(password);
         for (int attempt = 0; attempt < CustomerCodeGenerator.MAX_ALLOCATION_ATTEMPTS; attempt++) {
             String code = CustomerCodeGenerator.next();
             if (customers.codeExists(code)) continue;
             try {
-                customers.createSelfRegistered(merchantId, email, name, passwordHash, code, merchant.registrationDefaultTier(), referrerId, now);
+                customers.createSelfRegistered(merchantId, email, name, passwordHash, code, merchant.registrationDefaultTier(), referrerId, commissionRate, now);
                 challenges.consume(merchantId, email);
                 return Result.CREATED;
             } catch (ApiException e) {
@@ -72,8 +75,9 @@ public class CustomerRegistrationTransaction {
 
     private Long resolveReferrer(long merchantId, String input, boolean commissionEnabled) {
         if (input == null || input.isBlank()) return null;
-        if (!commissionEnabled)
+        if (!commissionEnabled) {
             throw ApiException.forbidden("COMMISSION_FEATURE_DISABLED", "Commission features are disabled for this merchant.");
+        }
         String code = input.trim().toUpperCase(Locale.ROOT);
         if (!code.matches("[0-9A-Z]{3,8}"))
             throw ApiException.badRequest("INVALID_INVITATION_CODE", "Invitation code is invalid.");

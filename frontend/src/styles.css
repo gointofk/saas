@@ -16,3 +16,4 @@
 /* Merchant theme overrides load after the shared classic baseline. */
 @import "./styles/themes/forest.css";
 @import "./styles/themes/editorial.css";
+@import "./styles/themes/biotech.css";

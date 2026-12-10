@@ -63,6 +63,7 @@ class StorefrontSecurityTest {
     }
     @Test void logoAndThemeUseRestrictedValues() {
         StorefrontService.validateBranding("https://cdn.example.com/logo.png","editorial");
+        StorefrontService.validateBranding("/dailyactivity-logo.svg","biotech");
         assertThatThrownBy(()->StorefrontService.validateBranding("javascript:alert(1)","classic")).isInstanceOf(ApiException.class);
         assertThatThrownBy(()->StorefrontService.validateBranding("//outside.test/logo","classic")).isInstanceOf(ApiException.class);
         assertThatThrownBy(()->StorefrontService.validateBranding("/logo.png","../../custom")).isInstanceOf(ApiException.class);
