@@ -9,7 +9,9 @@
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/catalog/PrdCatalogAdministrationTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/catalog/PrdCatalogAndCartTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/catalog/PrdQuantityPricingTest.java
+/Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/catalog/ProductPriceCsvTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/catalog/QuantityPricingTest.java
+/Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/catalog/application/ProductPriceCsvParserTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/certificate/PrdCertificateTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/commission/PrdCommissionTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/common/GlobalExceptionHandlerTest.java

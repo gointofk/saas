@@ -36,8 +36,10 @@ com/dailyactivity/auth/PrdHttpAuthorizationTest.class
 com/dailyactivity/identity/MemberServiceTest.class
 com/dailyactivity/auth/PrdAuthenticationAndAuthorizationTest.class
 com/dailyactivity/order/OrderDiscountTest.class
+com/dailyactivity/catalog/ProductPriceCsvTest.class
 com/dailyactivity/common/HttpTrafficLoggingFilterTest.class
 com/dailyactivity/merchant/PrdMerchantAdminPasswordTest.class
+com/dailyactivity/catalog/application/ProductPriceCsvParserTest.class
 com/dailyactivity/order/PrdOrderBoundaryTest.class
 com/dailyactivity/order/PrdOrderAuditTest.class
 com/dailyactivity/auth/MenuAuthorizationInterceptorTest$MemberHandler.class

@@ -21,11 +21,16 @@
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/cart/domain/port/CartRepository.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/cart/infrastructure/JdbcCartRepository.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/catalog/api/CatalogController.java
+/Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/catalog/api/ProductPriceCsvController.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/catalog/application/CatalogService.java
+/Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/catalog/application/ProductPriceCsvParser.java
+/Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/catalog/application/ProductPriceCsvService.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/catalog/domain/QuantityPricing.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/catalog/domain/port/CatalogRepository.java
+/Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/catalog/domain/port/ProductPriceCsvRepository.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/catalog/domain/port/QuantityPriceRepository.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/catalog/infrastructure/JdbcCatalogRepository.java
+/Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/catalog/infrastructure/JdbcProductPriceCsvRepository.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/catalog/infrastructure/JdbcQuantityPriceRepository.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/certificate/api/CertificateController.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/certificate/application/CertificateService.java

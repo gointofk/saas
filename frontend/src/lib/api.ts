@@ -461,3 +461,85 @@ export const platformApi = {
   audit: (page: number) => request<PlatformPage<PlatformAuditEntry>>(`/platform/audit?page=${page}`, {}, 'platform'),
   export: (type: 'orders' | 'buyers' | 'merchants', body: Record<string, unknown>) => download(`/platform/exports/${type}`, { method: 'POST', body: JSON.stringify(body) }, 'platform'),
 }
+
+export type ProductPriceCsvFilter = {
+  q?: string
+  categoryId?: number
+  productType?: 'regular' | 'gift' | 'all'
+  active?: boolean
+}
+export type ProductPriceCsvCount = {
+  productCount: number
+  rowCount: number
+  maxProducts: number
+  maxRows: number
+}
+export type ProductPriceCsvIssue = {
+  line: number
+  productId: number | null
+  sku: string
+  field: string
+  code: string
+  message: string
+}
+export type ProductPriceCsvChange = {
+  productId: number
+  sku: string
+  name: string
+  priceType: 'BASE' | 'FIXED' | 'QUANTITY'
+  tier: string | null
+  minQuantity: number | null
+  maxQuantity: number | null
+  beforePrice: string
+  afterPrice: string
+  action: 'ADD' | 'UPDATE' | 'DELETE'
+}
+export type ProductPriceCsvPreview = {
+  productCount: number
+  rowCount: number
+  added: number
+  updated: number
+  deleted: number
+  unchanged: number
+  changeCount: number
+  changes: ProductPriceCsvChange[]
+  issueCount: number
+  issues: ProductPriceCsvIssue[]
+  valid: boolean
+}
+export type ProductPriceCsvImportResult = {
+  productCount: number
+  changedPrices: number
+  added: number
+  updated: number
+  deleted: number
+}
+
+function priceCsvForm(file: File) {
+  const form = new FormData()
+  form.append('file', file)
+  return form
+}
+
+export const productPriceCsvApi = {
+  count: (filter: ProductPriceCsvFilter) =>
+    request<ProductPriceCsvCount>('/admin/products/price-csv/count', {
+      method: 'POST',
+      body: JSON.stringify(filter),
+    }, 'admin'),
+  export: (filter: ProductPriceCsvFilter) =>
+    download('/admin/products/price-csv/export', {
+      method: 'POST',
+      body: JSON.stringify(filter),
+    }, 'admin'),
+  preview: (file: File) =>
+    request<ProductPriceCsvPreview>('/admin/products/price-csv/preview', {
+      method: 'POST',
+      body: priceCsvForm(file),
+    }, 'admin'),
+  import: (file: File) =>
+    request<ProductPriceCsvImportResult>('/admin/products/price-csv/import', {
+      method: 'POST',
+      body: priceCsvForm(file),
+    }, 'admin'),
+}

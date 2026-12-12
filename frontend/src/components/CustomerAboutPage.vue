@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { telegramJoinUrl, whatsappConsultationUrl } from '../lib/customer-support'
 import { storefrontBrand } from '../lib/storefront'
+import WarehouseContacts from './WarehouseContacts.vue'
 
 defineProps<{
   t: (text: string) => string
@@ -87,6 +88,8 @@ const researchCategories = [
         <p>{{ t(metric.body) }}</p>
       </article>
     </section>
+
+    <WarehouseContacts :t="t" />
 
     <section class="about-split">
       <div class="about-section-heading">

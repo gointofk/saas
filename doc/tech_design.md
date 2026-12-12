@@ -790,6 +790,10 @@ allowedActions 由服务端计算，仅用于交互提示，不能替代命令�
 | `PATCH /products/{id}/status` | 锁商品行后更新上/下架状态 | products / S-10 |
 | `POST /products/{id}/stock-adjustments` | targetStock、reason、expectedUpdatedAt；锁商品行、检查更新时间并流水化，服务端生成 operation_id 关联审计记录 | products / S-10 |
 | `GET /products/{id}/stock-movements` | 商品库存流水，分页；返回 operationId 关联同次业务操作的审计记录 | products / S-10 |
+| `POST /products/price-csv/count` | 接收 q、categoryId、productType、active，统计当前筛选下可导出的正品数、价格行数及上限；只要求 `products` 菜单 | products / S-10 |
+| `POST /products/price-csv/export` | 同一筛选条件，同步生成正品价格 CSV；一行一个价格点，单批最多 500 商品、50,000 价格行；不保存导出任务 | products / S-10 |
+| `POST /products/price-csv/preview` | multipart `file`；解析 CSV 并与当前数据库构造完整差异预览，返回新增/修改/删除/未变化、逐价格点差异及按行错误，不写数据库 | products / S-10 |
+| `POST /products/price-csv/import` | 同一 CSV 重新解析并在事务内锁定商品、校验 priceRevision 后整批提交；任一错误全部回滚，提升实际变化商品的 price_revision 并写审计 | products / S-10 |
 | `GET/POST /certificates`、`GET/PUT/DELETE /certificates/{id}` | 后台 COA 列表按 q、page 分页（每页 10 条）；创建和更新均要求 name、testDate、fileUuid，更新可沿用当前 fileUuid；软删除 | certificates / S-11 |
 | `GET /certificate-product-options?q=`、`GET /certificates/{id}/product-options?q=` | 按 SKU 或商品名搜索可关联商品；COA 菜单权限 | certificates / S-11 |
 | `GET /certificates/{id}/product` | 返回当前关联商品详情，供 COA 管理弹窗查看；COA 菜单权限 | certificates / S-11 |
@@ -911,6 +915,10 @@ COA 文件使用固定公开 URL，不经过签名接口；公开路径只允许
 | 账单 | 账单号、类型、方向、订单日期（注明时区）、订单号、客户、邮箱、账单金额、已收/已付金额、账单状态、订单状态、剩余待收/待付；按账单类型分别展示收款状态或结佣状态 |
 
 订单导出每个订单一行，商品总价使用订单小计快照；不输出后台内部备注（本版导出入口均为授权后台）。文件名分别为 `order-details-YYYY-MM-DD.csv`、`commission-details-YYYY-MM-DD.csv`、`billing-details-YYYY-MM-DD.csv`。导出不脱敏，但仍校验菜单和当前筛选范围。
+
+商品价格 CSV 使用同一 UTF-8 BOM、CRLF、全字段引号和公式注入防护规范，文件名 `product-prices-YYYY-MM-DD.csv`。列为 `formatVersion,productId,sku,productName,priceRevision,priceType,tier,minQuantity,currentPrice,newPrice,action`。每行代表一个价格点：`BASE` 为商品基础价，`FIXED` 为 V1～V6 固定等级价，`QUANTITY` 为某等级内的数量档；数量档只写 `minQuantity`，结束数量由排序后的下一档减一推导，最后一档无上限。导出包含基础价、V1～V6 全部固定价行和当前有效数量档；未配置固定价为空的 `currentPrice`。`currentPrice` 只供对照，导入只读取 `newPrice` 和 `action`；`newPrice` 留空不修改，填写正数新增或更新，`action=DELETE` 删除已有价格点。缺失行不删除价格点，避免 Excel 筛选或误删造成静默数据丢失；删除必须显式标记。`priceRevision` 必须来自导出快照；同一商品所有行必须一致。
+
+导入预览和确认都重新解析文件。服务端按商户加载商品、固定价和数量档，应用行级新增、更新和删除后重新校验完整价格配置：基础价和固定价不低于 0.01，数量档从 1 开始、每等级不超过 100 档，赠品不可导入，未知商品、重复价格点、非法金额或版本冲突均形成带行号的错误。预览对价格变化和错误各最多返回 1,000 条明细，并分别通过 `changeCount`、`issueCount` 返回完整数量，前端再展示前 200 条。存在任一错误时确认接口拒绝整批，不部分成功。确认事务按商品 ID 升序锁定 `product` 行，再次校验 `price_revision` 后才写入；数量档更新或软删除原有行、新增缺失起始数量，固定价按 key 更新/插入/物理删除，实际变化的商品统一提升一次 `price_revision`。单批硬上限为 500 商品、50,000 数据行、5 MiB UTF-8 文件和每字段 4,000 字符；导出结果超过 5 MiB 时拒绝生成并提示缩小筛选范围。CSV 不落 `file_asset`，审计事件记录文件 SHA-256、行数、完整变化计数及前 10,000 条逐价格点旧新值，超出时标记 `changesTruncated`。价格变化使未使用报价按现有 `price_revision` 校验失效，已有订单快照不变。
 
 ## 9. 本地磁盘文件与后端签名下载
 

@@ -2,6 +2,7 @@
 import { reactive } from 'vue'
 import { quantityUnitPrice, type QuantityPriceBand } from '../lib/quantity-pricing'
 import type { CustomerCategory, CustomerCoa, CustomerProduct } from '../types/customer'
+import WarehouseContacts from './WarehouseContacts.vue'
 
 const props = defineProps<{
   categories: CustomerCategory[]
@@ -97,22 +98,62 @@ function subtotal(product: CustomerProduct): number | null {
   <main class="catalog-section">
     <section class="catalog-promise" :aria-label="t('Catalog information')">
       <div class="catalog-promise-copy">
+        <p class="catalog-promise-eyebrow">
+          <span class="catalog-promise-pulse" aria-hidden="true"></span>
+          {{ t('Research-focused supply') }}
+        </p>
         <h1>We are a peptide source factory, specializing in bulk peptide orders.</h1>
         <p>We take 100% responsibility for product quality, logistics transportation and customs‑clearance issues.</p>
+        <ul class="catalog-promise-signals">
+          <li>{{ t('COA by lot') }}</li>
+          <li>{{ t('Bulk pricing') }}</li>
+          <li>{{ t('Tracked delivery') }}</li>
+        </ul>
       </div>
       <div class="catalog-promise-visual-frame" aria-hidden="true">
-        <svg class="catalog-promise-visual" viewBox="0 0 320 220" fill="none" aria-hidden="true" focusable="false">
-          <path d="M44 151 90 92l49 27 45-66 48 50 44-38" />
-          <path d="m90 92 17-56m32 83 14 59m31-125 58-17m-10 67 9 59m35-97 30 23" />
-          <circle cx="44" cy="151" r="10" /><circle cx="90" cy="92" r="13" />
-          <circle cx="107" cy="36" r="7" /><circle cx="139" cy="119" r="11" />
-          <circle cx="153" cy="178" r="8" /><circle cx="184" cy="53" r="14" />
-          <circle cx="242" cy="36" r="8" /><circle cx="232" cy="103" r="12" />
-          <circle cx="241" cy="162" r="7" /><circle cx="276" cy="65" r="11" />
-          <circle cx="306" cy="88" r="6" />
+        <svg class="catalog-promise-visual biotech-helix" viewBox="0 0 320 220" fill="none" aria-hidden="true" focusable="false">
+          <defs>
+            <linearGradient id="biotech-strand-a" x1="72" y1="24" x2="248" y2="196" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#78c8ff" />
+              <stop offset=".44" stop-color="#63f2d0" />
+              <stop offset="1" stop-color="#b7ff6a" />
+            </linearGradient>
+            <linearGradient id="biotech-strand-b" x1="248" y1="24" x2="72" y2="196" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#b7ff6a" />
+              <stop offset=".52" stop-color="#63f2d0" />
+              <stop offset="1" stop-color="#78c8ff" />
+            </linearGradient>
+            <radialGradient id="biotech-node-glow">
+              <stop stop-color="#d8fff1" />
+              <stop offset=".34" stop-color="#b7ff6a" />
+              <stop offset="1" stop-color="#63f2d0" stop-opacity="0" />
+            </radialGradient>
+          </defs>
+          <ellipse class="biotech-helix-aura" cx="160" cy="112" rx="104" ry="98" />
+          <ellipse class="biotech-helix-orbit" cx="160" cy="112" rx="126" ry="76" transform="rotate(-18 160 112)" />
+          <ellipse class="biotech-helix-orbit biotech-helix-orbit-inner" cx="160" cy="112" rx="84" ry="112" transform="rotate(26 160 112)" />
+          <g class="biotech-helix-rungs">
+            <path d="M142 30 178 30M112 51 208 51M88 72 232 72M96 91 224 91M116 133 204 133M88 151 232 151M112 172 208 172M142 192 178 192" />
+          </g>
+          <path class="biotech-helix-strand biotech-helix-strand-a" d="M160 18C84 48 84 82 160 112c76 30 76 64 0 94" />
+          <path class="biotech-helix-strand biotech-helix-strand-b" d="M160 18c76 30 76 64 0 94-76 30-76 64 0 94" />
+          <g class="biotech-helix-nodes">
+            <circle class="biotech-helix-node-accent" cx="160" cy="18" r="5" />
+            <circle cx="142" cy="30" r="4" /><circle cx="178" cy="30" r="4" />
+            <circle cx="112" cy="51" r="5" /><circle cx="208" cy="51" r="5" />
+            <circle class="biotech-helix-node-accent" cx="88" cy="72" r="6" /><circle cx="232" cy="72" r="6" />
+            <circle cx="96" cy="91" r="4" /><circle cx="224" cy="91" r="4" />
+            <circle class="biotech-helix-node-core" cx="160" cy="112" r="9" />
+            <circle cx="116" cy="133" r="4" /><circle cx="204" cy="133" r="4" />
+            <circle class="biotech-helix-node-accent" cx="88" cy="151" r="6" /><circle cx="232" cy="151" r="6" />
+            <circle cx="112" cy="172" r="5" /><circle cx="208" cy="172" r="5" />
+            <circle cx="142" cy="192" r="4" /><circle cx="178" cy="192" r="4" />
+          </g>
         </svg>
+        <span class="biotech-visual-scan"></span>
       </div>
     </section>
+    <WarehouseContacts class="catalog-warehouse-contacts" :t="t" />
     <section class="catalog-frame">
       <div class="catalog-filter-row">
         <div class="category-tabs" role="group" :aria-label="t('Categories')">
@@ -209,6 +250,7 @@ function subtotal(product: CustomerProduct): number | null {
 
 <style scoped>
 .catalog-promise-visual-frame { display: contents; }
+.catalog-warehouse-contacts { margin: 22px 0; }
 .product-quantity-prices { border-top: 1px solid var(--color-line); margin-top: 14px; padding-top: 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
 .product-quantity-prices p { margin: 0 0 8px; color: #667a72; }
 .product-quantity-prices div { display: flex; justify-content: space-between; gap: 12px; margin: 6px 0; padding: 5px 7px; border-radius: 5px; }
