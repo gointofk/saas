@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, provide, reactive, ref, watch } from 'vue'
-import { ApiRequestError, api, adminOrderApi, orderPaymentApi, orderParcelApi, type AdminCustomer, type PaymentOrder, auditOrderApi, clearToken, download, getToken, request, setToken, pinAdminToken, type Area, type AuditEditableOrder } from './lib/api'
+import { ApiRequestError, api, adminOrderApi, orderPaymentApi, orderParcelApi, referralRewardApi, type AdminCustomer, type PaymentOrder, auditOrderApi, clearToken, download, getToken, request, setToken, pinAdminToken, type Area, type AuditEditableOrder, type ReferralRewardPage } from './lib/api'
 import { chineseCustomerText } from './lib/customer-locale'
 import { sellerTranslationKey, translateSeller } from './lib/seller-locale'
+import { normalizeInviteCode } from './lib/registration-invite'
 import AdminSidebar from './components/AdminSidebar.vue'
 import type { AdminMember, MerchantIdentity } from './lib/api'
 import SellerLanguageSwitch from './components/SellerLanguageSwitch.vue'
@@ -20,6 +21,7 @@ import CustomerNotice from './components/CustomerNotice.vue'
 import LoginScreen from './components/LoginScreen.vue'
 import CustomerAboutPage from './components/CustomerAboutPage.vue'
 import CustomerCertificatesPage from './components/CustomerCertificatesPage.vue'
+import CustomerInvitePage from './components/CustomerInvitePage.vue'
 import CustomerAccountPage from './components/CustomerAccountPage.vue'
 import CustomerCheckoutPage from './components/CustomerCheckoutPage.vue'
 import CustomerOrderHistoryPage from './components/CustomerOrderHistoryPage.vue'
@@ -29,6 +31,8 @@ import SellerParcelManager from './components/SellerParcelManager.vue'
 import OrderParcelList from './components/OrderParcelList.vue'
 import type { FinanceOrderStatus, FulfillmentSummary, OrderParcel, ParcelOrder } from './lib/api'
 import CustomerPaymentModal from './components/CustomerPaymentModal.vue'
+import SellerCustomerRewardModal from './components/SellerCustomerRewardModal.vue'
+import SellerCreditPage from './components/SellerCreditPage.vue'
 import OrderPaymentRecords from './components/OrderPaymentRecords.vue'
 import { parseAmountCents, validPaymentAmount } from './lib/payment-amount'
 import { formatOrderCopyRows } from './lib/order-copy-format'
@@ -38,7 +42,7 @@ import SellerQuantityPriceEditor from './components/SellerQuantityPriceEditor.vu
 import SellerProductPriceCsvModal from './components/SellerProductPriceCsvModal.vue'
 import { quantityPriceError, type TierQuantityPrices, type PriceTier } from './lib/quantity-pricing'
 import type { ProductPriceCsvFilter } from './lib/api'
-import type { CustomerAddress, CustomerCart, CustomerCartItem, CustomerCategory, CustomerCertificate, CustomerOrder, CustomerOrderItem, CustomerOrderQuote, CustomerOrderSummary, CustomerPaymentChannel, CustomerPaymentOptions, CustomerProduct, CustomerProfile, CustomerReferral, CustomerReferralSummary } from './types/customer'
+import type { CustomerAddress, CustomerCart, CustomerCartItem, CustomerCategory, CustomerCertificate, CustomerOrder, CustomerOrderItem, CustomerOrderQuote, CustomerOrderSummary, CustomerPaymentChannel, CustomerPaymentOptions, CustomerProduct, CustomerProfile, CustomerReferral, CustomerReferralSummary, ReferralRewardSummary } from './types/customer'
 
 type AnyRecord = Record<string, any>
 type AdminOrderListItem = CustomerOrder & { customer?: { name?: string; email?: string } }
@@ -98,7 +102,10 @@ const noticeHint = ref('')
 let noticeSequence = 0
 let noticeTimer: number | undefined
 
-const customerPage = ref('products')
+const initialCustomerRoutePage = location.pathname.split('/')[1] || 'products'
+const initialAccountRoute = ['security', 'referrals', 'rewards'].includes(initialCustomerRoutePage)
+const customerPage = ref(initialAccountRoute ? 'account' : initialCustomerRoutePage)
+const standaloneInvite = computed(() => area.value === 'customer' && customerPage.value === 'invite')
 watch(customerPage, async () => {
   await nextTick()
   window.scrollTo(0, 0)
@@ -134,7 +141,7 @@ type AddressField = 'name' | 'street' | 'city' | 'postalCode' | 'phone'
 const addressFields: AddressField[] = ['name', 'street', 'city', 'postalCode', 'phone']
 const addressErrors = reactive<Record<AddressField, string>>({ name: '', street: '', city: '', postalCode: '', phone: '' })
 const addressTouched = reactive<Record<AddressField, boolean>>({ name: false, street: false, city: false, postalCode: false, phone: false })
-const accountTab = ref('profile')
+const accountTab = ref(initialAccountRoute ? initialCustomerRoutePage : 'profile')
 const checkoutStep = ref(0)
 const checkoutQuote = ref<CustomerOrderQuote | null>(null)
 const selectedAddressId = ref<number | null>(null)
@@ -167,6 +174,11 @@ const certificates = ref<CustomerCertificate[]>([])
 const certificateSearch = ref('')
 const referralCustomers = ref<CustomerReferral[]>([])
 const referralSummary = ref<CustomerReferralSummary>({})
+const referralRewardSummary = ref<ReferralRewardSummary | null>(null)
+const referralRewardRecords = ref<ReferralRewardPage>({ items: [], total: 0, page: 1, totalPages: 1 })
+const referralRewardPage = ref(1)
+const useReferralReward = ref(false)
+const sellerRewardCustomer = ref<{ id: number; name?: string; email?: string; userCode?: string } | null>(null)
 const oldPassword = ref('')
 const newPassword = ref('')
 const passwordConfirmation = ref('')
@@ -271,6 +283,33 @@ const adminMemberQuery = ref('')
 const adminMembersLoading = ref(false)
 function invalidateCustomerOrderSummary() { invalidateRequestCache(customerOrderSummaryCache) }
 function invalidateCustomerReferralSummary() { invalidateRequestCache(customerReferralSummaryCache) }
+function hasCustomerRewardHistory() {
+  const summary = referralRewardSummary.value
+  return Boolean(summary && (
+    Number(summary.availableBalance) > 0
+    || Number(summary.frozenBalance) > 0
+    || Number(summary.totalEarned) > 0
+    || Number(summary.totalUsed) > 0
+    || Number(summary.invitationCount) > 0
+    || summary.blockedFromRewards
+  ))
+}
+async function refreshCustomerRewardSummary(silent = false) {
+  try {
+    const summary = await referralRewardApi.customerSummary()
+    referralRewardSummary.value = summary
+    if ((parseAmountCents(summary.availableBalance) ?? 0n) <= 0n) useReferralReward.value = false
+    return summary
+  } catch (error) {
+    if (!silent) throw error
+    return null
+  }
+}
+async function loadCustomerRewardRecords(page = referralRewardPage.value) {
+  const result = await referralRewardApi.customerRecords(page)
+  referralRewardRecords.value = result
+  referralRewardPage.value = result.page
+}
 function invalidateAdminOrderSummaries() {
   invalidateRequestCache(adminOrderSummaryCache)
   invalidateRequestCache(commissionSummaryCache)
@@ -281,6 +320,10 @@ function invalidateAdminCategories() { invalidateRequestCache(adminCategoriesCac
 function resetRequestCaches() {
   invalidateCustomerOrderSummary()
   invalidateCustomerReferralSummary()
+  referralRewardSummary.value = null
+  referralRewardRecords.value = { items: [], total: 0, page: 1, totalPages: 1 }
+  referralRewardPage.value = 1
+  useReferralReward.value = false
   invalidateAdminOrderSummaries()
   invalidateAdminCategories()
 }
@@ -293,6 +336,7 @@ const memberPermissionOptions = [
   { code: 'orders', name: '订单管理', description: '查看订单并处理收款与履约', symbol: '▤' },
   { code: 'commissions', name: '佣金管理', description: '查看佣金记录并处理结算', symbol: '∿' },
   { code: 'bills', name: '账单管理', description: '查看账单及关联订单', symbol: '▧' },
+  { code: 'credits', name: '抵扣金', description: '查看客户抵扣金获取与使用流水', symbol: '◈' },
   { code: 'customers', name: '客户管理', description: '管理客户资料与采购记录', symbol: '◎' },
   { code: 'products', name: '商品管理', description: '维护商品、价格与库存', symbol: '◇' },
   { code: 'certificates', name: '分析证书', description: '维护分析证书并关联商品', symbol: '⌁' },
@@ -481,8 +525,12 @@ const adminProductStatus = ref('all')
 const adminCategoryFilter = ref('all')
 const adminUserType = ref('all')
 const adminUserPayment = ref('all')
-const adminCustomerSort = ref<{ by: 'createdAt' | 'lastLogin'; direction: 'asc' | 'desc' }>({ by: 'createdAt', direction: 'desc' })
+const adminCustomerSort = ref<{ by: 'createdAt' | 'lastLogin' | 'creditBalance'; direction: 'asc' | 'desc' }>({ by: 'createdAt', direction: 'desc' })
 const adminSelectedIds = ref<number[]>([])
+const customerBatchDeleteMode = ref(false)
+const customerDeleting = ref(false)
+const adminCustomerPageAllSelected = computed(() => customerBatchDeleteMode.value && adminCustomers.value.items.length > 0
+  && adminCustomers.value.items.every(item => adminSelectedIds.value.includes(item.id)))
 const parcelManagerOrderId = ref<number | null>(null)
 const paymentConfirmOpen = ref(false)
 const paymentConfirmOrder = ref<PaymentOrder | null>(null)
@@ -817,11 +865,75 @@ function setAdminCustomerPage(page: number) {
   void loadAdminPage()
 }
 
-function toggleCustomerSort(by: 'createdAt' | 'lastLogin') {
+function toggleCustomerSort(by: 'createdAt' | 'lastLogin' | 'creditBalance') {
   adminCustomerSort.value = { by, direction: adminCustomerSort.value.by === by && adminCustomerSort.value.direction === 'asc' ? 'desc' : 'asc' }
   adminCustomerPage.value = 1
   void loadAdminPage()
 }
+
+function startCustomerBatchDelete() {
+  if (busy.value || customerDeleting.value || !adminCustomers.value.items.length) return
+  adminSelectedIds.value = []
+  customerBatchDeleteMode.value = true
+}
+
+function cancelCustomerBatchDelete() {
+  if (customerDeleting.value) return
+  customerBatchDeleteMode.value = false
+  adminSelectedIds.value = []
+}
+
+function toggleCustomerSelection(customer: AdminCustomer) {
+  if (!customerBatchDeleteMode.value || customerDeleting.value) return
+  if (adminSelectedIds.value.includes(customer.id)) {
+    adminSelectedIds.value = adminSelectedIds.value.filter(id => id !== customer.id)
+  } else {
+    adminSelectedIds.value = [...adminSelectedIds.value, customer.id]
+  }
+}
+
+function toggleCustomerPageSelection() {
+  if (!customerBatchDeleteMode.value || customerDeleting.value) return
+  const pageIds = adminCustomers.value.items.map(item => item.id)
+  if (adminCustomerPageAllSelected.value) {
+    adminSelectedIds.value = adminSelectedIds.value.filter(id => !pageIds.includes(id))
+  } else {
+    adminSelectedIds.value = [...new Set([...adminSelectedIds.value, ...pageIds])]
+  }
+}
+
+async function deleteSelectedCustomers() {
+  if (!customerBatchDeleteMode.value || customerDeleting.value || busy.value || !adminSelectedIds.value.length) return
+  const ids = [...adminSelectedIds.value]
+  if (typeof window !== 'undefined' && !window.confirm(t(
+    '确定删除选中的 {0} 位客户吗？删除后列表不再显示，历史订单与资金记录会保留。',
+    [ids.length],
+  ))) return
+  customerDeleting.value = true
+  try {
+    await request<void>('/admin/customers', { method: 'DELETE', body: JSON.stringify({ ids }) }, 'admin')
+    adminSelectedIds.value = []
+    customerBatchDeleteMode.value = false
+    await loadAdminPage()
+    const lastPage = Math.max(1, adminCustomers.value.totalPages)
+    if (adminCustomerPage.value > lastPage) {
+      adminCustomerPage.value = lastPage
+      await loadAdminPage()
+    }
+    showNotice(t('已删除 {0} 位客户。', [ids.length]))
+  } catch (error) {
+    showNotice(errorText(error), 'error')
+  } finally {
+    customerDeleting.value = false
+  }
+}
+
+watch(adminPage, page => {
+  if (page !== 'customers') {
+    customerBatchDeleteMode.value = false
+    adminSelectedIds.value = []
+  }
+})
 
 function searchAdminCustomers() {
   if (adminCustomerSearchTimer !== undefined) window.clearTimeout(adminCustomerSearchTimer)
@@ -948,7 +1060,7 @@ async function copyOrderDetails() {
   }
 }
 
-const pageTitle = computed(() => t(({ products: 'Products', about: 'About Us', certificates: 'Certificates of Analysis', cart: 'Shopping Cart', orders: 'Order History', referrals: 'Referrals & Commission', account: 'My Account', security: 'Security' }[customerPage.value] || 'Products')))
+const pageTitle = computed(() => t(({ products: 'Products', about: 'About Us', certificates: 'Certificates of Analysis', invite: 'Invite activity', cart: 'Shopping Cart', orders: 'Order History', referrals: 'Referrals', rewards: 'Store credit', account: 'My Account', security: 'Security' }[customerPage.value] || 'Products')))
 const cartCount = computed(() => cart.value.items.reduce((sum, item) => sum + item.quantity, 0))
 const cartProductQuantities = computed<Record<number, number | null>>(() => ({
   ...Object.fromEntries(cart.value.items.map(item => [item.productId, item.quantity])),
@@ -1235,8 +1347,41 @@ async function submitCommissionSettlement() {
   finally { commissionSettlementSubmitting.value = false }
 }
 
+function openCustomerAuth(register: boolean, inviteCode?: string) {
+  const params = new URLSearchParams()
+  if (register && storefrontBrand.registrationEnabled) params.set('register', '1')
+  const normalizedInvite = normalizeInviteCode(inviteCode)
+  if (params.has('register') && (storefrontBrand.commissionEnabled || storefrontBrand.referralRewardEnabled) && normalizedInvite) {
+    params.set('invite', normalizedInvite)
+  }
+  const query = params.toString()
+  history.pushState({}, '', query ? `/?${query}` : '/')
+  area.value = 'customer'
+  loginMode.value = 'customer'
+  customerPage.value = 'products'
+  accountTab.value = 'profile'
+  loginError.value = ''
+}
+
+function handleInviteNavigate(page: string, inviteCode?: string) {
+  if (page === 'register') {
+    if (!loggedIn.value) openCustomerAuth(true, inviteCode)
+    return
+  }
+  if (page === 'login') {
+    if (!loggedIn.value) openCustomerAuth(false)
+    return
+  }
+  if (!loggedIn.value) {
+    openCustomerAuth(false)
+    return
+  }
+  goCustomer(page)
+}
+
 function goCustomer(page: string) {
   if (page === 'referrals' && !currentMerchant.value?.commissionEnabled) page = 'account'
+  if (page === 'rewards' && !currentMerchant.value?.referralRewardEnabled && !hasCustomerRewardHistory()) page = 'account'
   orderDetailOpen.value = false
   customerPaymentOpen.value = false
   paymentSuccessOpen.value = false
@@ -1250,8 +1395,11 @@ function goCustomer(page: string) {
     paymentMethod.value = 'crypto'
     transactionNo.value = ''
   }
-  if (page === 'referrals' || page === 'security') {
+  if (page === 'referrals' || page === 'rewards' || page === 'security') {
     if (page === 'referrals') invalidateCustomerReferralSummary()
+    if (page === 'rewards') {
+      referralRewardPage.value = 1
+    }
     customerPage.value = 'account'
     accountTab.value = page
   } else {
@@ -1345,10 +1493,6 @@ async function signOut() {
 async function loadCustomerSession() {
   const result = await api.me('customer')
   currentMerchant.value = result.merchant as MerchantIdentity
-  if (!currentMerchant.value.commissionEnabled && accountTab.value === 'referrals') {
-    accountTab.value = 'profile'
-    history.replaceState({}, '', '/account')
-  }
   customer.value = result.customer as CustomerProfile
   profileName.value = customer.value.name || ''
   await loadCustomerPage()
@@ -1363,12 +1507,17 @@ async function loadCustomerPage(): Promise<boolean> {
         request<CustomerCategory[]>('/customer/categories'),
         request<CustomerProduct[]>('/customer/products'),
         request<CustomerCart>('/customer/cart'),
+        refreshCustomerRewardSummary(true),
       ])
       categories.value = categoryResult
       products.value = productResult
       cart.value = cartResult
     } else if (customerPage.value === 'cart') {
-      const [cartResult, addressResult] = await Promise.all([request<CustomerCart>('/customer/cart'), request<CustomerAddress[]>('/customer/addresses')])
+      const [cartResult, addressResult] = await Promise.all([
+        request<CustomerCart>('/customer/cart'),
+        request<CustomerAddress[]>('/customer/addresses'),
+        refreshCustomerRewardSummary(true),
+      ])
       cart.value = cartResult
       addresses.value = addressResult
       if (selectedAddressId.value === null) selectedAddressId.value = (addresses.value.find(item => item.isDefault) || addresses.value[0])?.id || null
@@ -1388,14 +1537,36 @@ async function loadCustomerPage(): Promise<boolean> {
       orders.value = orderPageResult
     } else if (customerPage.value === 'certificates') {
       certificates.value = await request<CustomerCertificate[]>('/customer/certificates')
-    } else if (customerPage.value === 'referrals' || (customerPage.value === 'account' && accountTab.value === 'referrals')) {
-      const [customerResult] = await Promise.all([
-        request<CustomerReferral[]>('/customer/referrals'),
-        loadCached(customerReferralSummaryCache, () => request<CustomerReferralSummary>('/customer/referrals/summary'), value => { referralSummary.value = value }),
-      ])
-      referralCustomers.value = customerResult
+    } else if (customerPage.value === 'invite') {
+      await refreshCustomerRewardSummary()
+    } else if (customerPage.value === 'account' && accountTab.value === 'referrals') {
+      await refreshCustomerRewardSummary()
+      const tasks: Promise<unknown>[] = []
+      if (currentMerchant.value?.commissionEnabled) {
+        tasks.push(
+          request<CustomerReferral[]>('/customer/referrals').then(value => { referralCustomers.value = value }),
+          loadCached(customerReferralSummaryCache, () => request<CustomerReferralSummary>('/customer/referrals/summary'), value => { referralSummary.value = value }),
+        )
+      } else {
+        tasks.push(request<CustomerAddress[]>('/customer/addresses').then(value => { addresses.value = value }))
+      }
+      await Promise.all(tasks)
+    } else if (customerPage.value === 'account' && accountTab.value === 'rewards') {
+      const summary = await refreshCustomerRewardSummary()
+      const showRewardSection = Boolean(summary?.referralRewardEnabled || currentMerchant.value?.referralRewardEnabled || hasCustomerRewardHistory())
+      const tasks: Promise<unknown>[] = []
+      if (showRewardSection) {
+        tasks.push(loadCustomerRewardRecords())
+      } else {
+        tasks.push(request<CustomerAddress[]>('/customer/addresses').then(value => { addresses.value = value }))
+      }
+      await Promise.all(tasks)
     } else if (customerPage.value === 'account') {
-      addresses.value = await request<CustomerAddress[]>('/customer/addresses')
+      const [addressResult] = await Promise.all([
+        request<CustomerAddress[]>('/customer/addresses'),
+        refreshCustomerRewardSummary(true),
+      ])
+      addresses.value = addressResult
     }
     return true
   } catch (error) {
@@ -1412,6 +1583,22 @@ async function loadCustomerPage(): Promise<boolean> {
 async function loadCustomerReferrals() {
   invalidateCustomerReferralSummary()
   await loadCustomerPage()
+}
+
+async function loadCustomerRewards() {
+  referralRewardPage.value = 1
+  await loadCustomerPage()
+}
+
+async function setRewardPage(page: number) {
+  if (page < 1 || page > referralRewardRecords.value.totalPages || page === referralRewardPage.value) return
+  try {
+    const result = await referralRewardApi.customerRecords(page)
+    referralRewardRecords.value = result
+    referralRewardPage.value = result.page
+  } catch (error) {
+    showFailure(error)
+  }
 }
 
 async function updateCatalogCartQuantity(product: CustomerProduct, quantity: number) {
@@ -1517,29 +1704,49 @@ async function checkout() {
           return
         }
       }
-      const order = await request<AnyRecord>('/customer/orders', { method: 'POST', body: JSON.stringify({ quoteToken: quote.quoteToken, buyerNote: orderNote.value }) })
+      const order = await request<AnyRecord>('/customer/orders', {
+        method: 'POST',
+        body: JSON.stringify({
+          quoteToken: quote.quoteToken,
+          buyerNote: orderNote.value,
+          useReferralReward: useReferralReward.value,
+        }),
+      })
       invalidateCustomerOrderSummary()
       selectedOrder.value = order
       paymentAmount.value = String(order.remainingAmount)
       checkoutStep.value = 3
       checkoutQuote.value = null
       orderNote.value = ''
+      useReferralReward.value = false
+      await refreshCustomerRewardSummary(true)
       try { cart.value = await request<CustomerCart>('/customer/cart') } catch { /* the created order remains available below */ }
-      try {
-        const paymentOptions = await request<CustomerPaymentOptions>('/customer/payment-options')
-        if (customerPage.value === 'cart' && checkoutStep.value === 3 && selectedOrder.value?.id === order.id) {
-          applyCustomerPaymentOptions(paymentOptions, order)
-          transactionNo.value = ''
-        }
-      } catch {
-        if (customerPage.value === 'cart' && checkoutStep.value === 3 && selectedOrder.value?.id === order.id) {
-          cryptoEnabled.value = false
-          onlinePaymentLinkEnabled.value = false
-          channels.value = []
-          paymentChannel.value = null
+      const fullCreditPending = Boolean(order.creditAuditPending) || (order.creditAmount != null && Number(order.creditAmount) > 0 && Number(order.total) === 0)
+      if (fullCreditPending) {
+        cryptoEnabled.value = false
+        onlinePaymentLinkEnabled.value = false
+        channels.value = []
+        paymentChannel.value = null
+      } else {
+        try {
+          const paymentOptions = await request<CustomerPaymentOptions>('/customer/payment-options')
+          if (customerPage.value === 'cart' && checkoutStep.value === 3 && selectedOrder.value?.id === order.id) {
+            applyCustomerPaymentOptions(paymentOptions, order)
+            transactionNo.value = ''
+          }
+        } catch {
+          if (customerPage.value === 'cart' && checkoutStep.value === 3 && selectedOrder.value?.id === order.id) {
+            cryptoEnabled.value = false
+            onlinePaymentLinkEnabled.value = false
+            channels.value = []
+            paymentChannel.value = null
+          }
         }
       }
     } catch (error) {
+      if (error instanceof ApiRequestError && ['REFERRAL_REWARD_UNAVAILABLE', 'REFERRAL_REWARD_ACCOUNT_CHANGED'].includes(error.code)) {
+        await refreshCustomerRewardSummary(true)
+      }
       if (error instanceof ApiRequestError && ['QUOTE_CHANGED', 'QUOTE_EXPIRED', 'CART_CHANGED', 'INSUFFICIENT_STOCK'].includes(error.code)) {
         checkoutQuote.value = null
         if (['CART_CHANGED', 'INSUFFICIENT_STOCK'].includes(error.code)) {
@@ -1610,6 +1817,7 @@ async function saveOrderEdit() {
       invalidateCustomerOrderSummary()
       orderEditOpen.value = false
       orderDetailOpen.value = false
+      await refreshCustomerRewardSummary(true)
       await loadCustomerPage()
     } catch (error) {
       showFailure(error)
@@ -1634,6 +1842,8 @@ function updateOrderItemQuantity(productId: number, quantity: number) {
 
 async function openPayment(order: CustomerOrder) {
   if (order.status === 'cancelled') { showNotice('Payment is not available for a cancelled order.', 'error'); return }
+  if (order.creditAuditPending) { showNotice(t('This order is waiting for manual review. Payment is not required yet.'), 'error'); return }
+  if (Number(order.total) <= 0) { showNotice(t('This order has no cash amount due.'), 'error'); return }
   orderDetailOpen.value = false
   customerPaymentOpen.value = false
   await runPending('payment-channel-load', async () => {
@@ -1644,7 +1854,7 @@ async function openPayment(order: CustomerOrder) {
         request<CustomerPaymentOptions>('/customer/payment-options'),
       ])
       if (customerPage.value !== 'orders' || selectedOrder.value?.id !== order.id) return
-      if (detail.status === 'cancelled' || !['unpaid', 'partially_paid'].includes(detail.paymentStatus)) {
+      if (detail.status === 'cancelled' || detail.creditAuditPending || Number(detail.total) <= 0 || !['unpaid', 'partially_paid'].includes(detail.paymentStatus)) {
         await loadCustomerPage()
         showNotice('Payment is not available for this order.', 'error')
         return
@@ -1687,6 +1897,7 @@ async function requestPaymentLink() {
 
 async function submitPayment() {
   if (selectedOrder.value?.status === 'cancelled') { showNotice('Payment is not available for a cancelled order.', 'error'); return }
+  if (selectedOrder.value?.creditAuditPending || Number(selectedOrder.value?.total || 0) <= 0) { showNotice(t('This order is waiting for manual review. Payment is not required yet.'), 'error'); return }
   if (paymentMethod.value !== 'crypto') return
   if (!selectedOrder.value || !paymentChannel.value || !transactionNo.value.trim()) { showNotice('Choose a channel and enter the transaction ID.', 'error', 'Choose a payment channel and enter the transaction ID or transaction hash.'); return }
   if (!validPaymentAmount(paymentAmount.value.trim(), selectedOrder.value.remainingAmount)) { showNotice(t('Enter a positive amount with at most two decimals, within the remaining balance.'), 'error'); return }
@@ -1712,7 +1923,7 @@ async function submitPayment() {
 async function cancelOrder(order: CustomerOrder) {
   if (!window.confirm(`Cancel ${order.orderNo}?`)) return
   await runPending('order-cancel', async () => {
-    try { selectedOrder.value = await request<AnyRecord>(`/customer/orders/${order.id}/cancel`, { method: 'POST', body: JSON.stringify({ reason: 'Cancelled from customer order desk', expectedUpdatedAt: order.updatedAt }) }); invalidateCustomerOrderSummary(); await loadCustomerPage() }
+    try { selectedOrder.value = await request<AnyRecord>(`/customer/orders/${order.id}/cancel`, { method: 'POST', body: JSON.stringify({ reason: 'Cancelled from customer order desk', expectedUpdatedAt: order.updatedAt }) }); invalidateCustomerOrderSummary(); await refreshCustomerRewardSummary(true); await loadCustomerPage() }
     catch (error) {
       showFailure(error)
       if (error instanceof ApiRequestError && error.code === 'ORDER_COMMISSION_SETTLED') await loadCustomerPage()
@@ -1943,6 +2154,8 @@ async function loadAdminPage() {
       if (adminUserPayment.value === 'unpaid') query.set('unpaid', 'true')
       adminCustomers.value = await request<Page<AdminCustomer>>(`/admin/customers?${query.toString()}`, {}, 'admin')
       adminCustomerPage.value = adminCustomers.value.page
+      const visibleIds = new Set(adminCustomers.value.items.map(item => item.id))
+      adminSelectedIds.value = adminSelectedIds.value.filter(id => visibleIds.has(id))
     }
     if (adminPage.value === 'finance' && adminMode.value === 'billing') {
       const query = new URLSearchParams({ page: String(adminBillPage.value) })
@@ -2968,8 +3181,8 @@ async function deletePaymentChannel(channel: AnyRecord) {
 }
 
 const adminPageKey = computed(() => adminMode.value === 'billing' ? 'billing' : adminMode.value === 'finance' ? 'commissions' : ({ certificates: 'coas', customers: 'users', settings: 'payments', members: 'permissions' } as Record<string, string>)[adminPage.value] || adminPage.value)
-function navLabel(page: string) { return ({ merchants: '商户管理', dashboard: '概览', 'order-audit': '订单审核', orders: '订单管理', products: '商品管理', customers: '客户管理', users: '客户管理', finance: '佣金管理', commissions: '佣金管理', billing: '账单管理', certificates: 'COA 管理', coas: 'COA 管理', categories: '类目管理', members: '权限管理', permissions: '权限管理', settings: '收款渠道', payments: '收款渠道' }[page] || page) }
-function adminDescription(page: string) { return ({ merchants: '开通商户并管理商城配置', dashboard: '查看商家运营概览', 'order-audit': '审核客户新提交的订单', orders: '查看并处理已审核订单', products: '管理本商户商品、库存和上架状态', customers: '查看客户账户和采购记录', users: '查看客户账户和采购记录', finance: '查看佣金记录和结算状态', commissions: '查看佣金记录和结算状态', billing: '查看账单和收款状态', certificates: '维护本商户 COA 证书', coas: '维护本商户 COA 证书', categories: '维护本商户商品类目', members: '管理后台成员和权限', permissions: '管理后台成员和权限', settings: '配置收款渠道', payments: '配置收款渠道' }[page] || '商家管理后台') }
+function navLabel(page: string) { return ({ merchants: '商户管理', dashboard: '概览', 'order-audit': '订单审核', orders: '订单管理', products: '商品管理', customers: '客户管理', users: '客户管理', finance: '佣金管理', commissions: '佣金管理', billing: '账单管理', credits: '抵扣金', certificates: 'COA 管理', coas: 'COA 管理', categories: '类目管理', members: '权限管理', permissions: '权限管理', settings: '收款渠道', payments: '收款渠道' }[page] || page) }
+function adminDescription(page: string) { return ({ merchants: '开通商户并管理商城配置', dashboard: '查看商家运营概览', 'order-audit': '审核客户新提交的订单', orders: '查看并处理已审核订单', products: '管理本商户商品、库存和上架状态', customers: '查看客户账户和采购记录', users: '查看客户账户和采购记录', finance: '查看佣金记录和结算状态', commissions: '查看佣金记录和结算状态', billing: '查看账单和收款状态', credits: '查看客户获取与使用的抵扣金记录', certificates: '维护本商户 COA 证书', coas: '维护本商户 COA 证书', categories: '维护本商户商品类目', members: '管理后台成员和权限', permissions: '管理后台成员和权限', settings: '配置收款渠道', payments: '配置收款渠道' }[page] || '商家管理后台') }
 const adminHeaderTitle = computed(() => navLabel(adminPageKey.value))
 const adminHeaderDescription = computed(() => adminDescription(adminPageKey.value))
 const adminBillTypeOptions = computed(() => currentMerchant.value?.commissionEnabled
@@ -2980,6 +3193,7 @@ const adminNavItems = computed(() => [
   { key: 'orders', label: '订单管理' },
   { key: 'commissions', label: '佣金管理' },
   { key: 'billing', label: '账单管理' },
+  { key: 'credits', label: '抵扣金' },
   { key: 'products', label: '商品管理' },
   { key: 'coas', label: 'COA 管理' },
   { key: 'users', label: '客户管理' },
@@ -2992,7 +3206,7 @@ const adminNavItems = computed(() => [
   const permission = ({ 'order-audit': 'order_audit', commissions: 'commissions', billing: 'bills', coas: 'certificates', users: 'customers', payments: 'payment_channels', permissions: 'members' } as Record<string, string>)[item.key] || item.key
   return adminPermissions.value.includes(permission)
 }))
-const navSymbols: Record<string, string> = { merchants: '▦', dashboard: '◒', 'order-audit': '✓', orders: '▤', products: '◇', users: '◎', commissions: '∿', billing: '▧', coas: '⌁', categories: '⌘', permissions: '◌', payments: '＋' }
+const navSymbols: Record<string, string> = { merchants: '▦', dashboard: '◒', 'order-audit': '✓', orders: '▤', products: '◇', users: '◎', commissions: '∿', billing: '▧', credits: '◈', coas: '⌁', categories: '⌘', permissions: '◌', payments: '＋' }
 
 function syncRoute() {
   area.value = location.pathname.startsWith('/admin') ? 'admin' : 'customer'
@@ -3006,10 +3220,14 @@ function syncRoute() {
     if (routePage === 'categories') invalidateAdminCategories()
   } else {
     const routePage = location.pathname.split('/')[1] || 'products'
-    customerPage.value = routePage === 'security' || routePage === 'referrals' ? 'account' : routePage
-    accountTab.value = routePage === 'security' || routePage === 'referrals' ? routePage : 'profile'
+    const accountRoute = routePage === 'security' || routePage === 'referrals' || routePage === 'rewards'
+    customerPage.value = accountRoute ? 'account' : routePage
+    accountTab.value = accountRoute ? routePage : 'profile'
     if (routePage === 'orders') invalidateCustomerOrderSummary()
     if (routePage === 'referrals') invalidateCustomerReferralSummary()
+    if (routePage === 'rewards') {
+      referralRewardPage.value = 1
+    }
   }
 }
 
@@ -3058,8 +3276,27 @@ watch(adminSearch, () => {
 </script>
 
 <template>
+  <div v-if="standaloneInvite" class="demo-customer-shell invite-standalone-shell">
+    <CustomerInvitePage
+      :summary="referralRewardSummary"
+      :reward-amount="referralRewardSummary?.referralRewardAmount ?? storefrontBrand.referralRewardAmount"
+      :invite-code="referralRewardSummary?.inviteCode || customer.userCode || ''"
+      :reward-enabled="currentMerchant?.referralRewardEnabled ?? storefrontBrand.referralRewardEnabled"
+      :registration-enabled="storefrontBrand.registrationEnabled"
+      :authenticated="loggedIn"
+      :store-name="storefrontBrand.name || currentMerchant?.name || ''"
+      :store-logo-url="storefrontBrand.logoUrl || currentMerchant?.logoUrl || ''"
+      :language="language"
+      :t="t"
+      :money="money"
+      @navigate="handleInviteNavigate"
+      @update:language="language = $event"
+      @change-language="changeLanguage"
+    />
+  </div>
+
   <LoginScreen
-    v-if="!loggedIn"
+    v-else-if="!loggedIn"
     :area="area"
     :account="loginAccount"
     :password="loginPassword"
@@ -3068,6 +3305,7 @@ watch(adminSearch, () => {
     :language="language"
     :registration-enabled="area === 'customer' && storefrontBrand.registrationEnabled"
     :commission-enabled="area === 'customer' && storefrontBrand.commissionEnabled"
+    :referral-reward-enabled="area === 'customer' && storefrontBrand.referralRewardEnabled"
     :merchant-name="currentMerchant?.name || storefrontBrand.name"
     :merchant-logo-url="currentMerchant?.logoUrl || storefrontBrand.logoUrl"
     :t="t"
@@ -3100,11 +3338,15 @@ watch(adminSearch, () => {
       :cart-pending="busy"
       :pending-cart-product-ids="pendingCartProductIds"
       :cart-quantities="cartProductQuantities"
+      :referral-reward-enabled="storefrontBrand.referralRewardEnabled"
+      :referral-reward-amount="storefrontBrand.referralRewardAmount"
+      :referral-reward-summary="referralRewardSummary"
       :t="t"
       :money="money"
       @update:active-category="activeCategory = $event"
       @update:product-search="productSearch = $event"
       @update-cart-quantity="updateCatalogCartQuantity"
+      @navigate="goCustomer"
     />
     <CustomerAboutPage
       v-else-if="customerPage === 'about'"
@@ -3132,9 +3374,14 @@ watch(adminSearch, () => {
       :order-subtotal="selectedOrder?.subtotal"
       :order-shipping-fee="selectedOrder?.shippingFee"
       :order-discount-amount="selectedOrder?.discountAmount"
+      :order-credit-amount="selectedOrder?.creditAmount"
+      :order-pre-credit-total="selectedOrder?.preCreditTotal"
+      :order-credit-audit-pending="selectedOrder?.creditAuditPending"
       :order-payment-status="selectedOrder?.paymentStatus"
       :order-paid-amount="selectedOrder?.paidAmount"
       :order-remaining-amount="selectedOrder?.remainingAmount"
+      :referral-reward-summary="referralRewardSummary"
+      :use-referral-reward="useReferralReward"
       :checkout-quote="checkoutQuote"
       :payment-channel="paymentChannel"
       :crypto-enabled="cryptoEnabled"
@@ -3161,6 +3408,7 @@ watch(adminSearch, () => {
       @update:payment-method="paymentMethod = $event"
       @update:transaction-no="transactionNo = $event"
       @update:payment-amount="paymentAmount = $event"
+      @update:use-referral-reward="useReferralReward = $event"
       @continue="continueCheckout"
       @back="backCheckout"
       @set-quantity="setQuantity"
@@ -3216,10 +3464,13 @@ watch(adminSearch, () => {
       v-else
       :tab="accountTab"
       :commission-enabled="currentMerchant?.commissionEnabled ?? false"
+      :referral-reward-enabled="currentMerchant?.referralRewardEnabled ?? storefrontBrand.referralRewardEnabled"
       :customer="customer"
       :profile-name="profileName"
       :referrals="referralCustomers"
       :referral-summary="referralSummary"
+      :referral-reward-summary="referralRewardSummary"
+      :referral-reward-records="referralRewardRecords"
       :addresses="addresses"
       :old-password="oldPassword"
       :new-password="newPassword"
@@ -3229,12 +3480,15 @@ watch(adminSearch, () => {
       :password-changing="pendingActions.has('password-change')"
       :t="t"
       :money="money"
+      :format-date-time="formatDateTime"
       @update:tab="accountTab = $event"
       @update:profile-name="profileName = $event"
       @update:old-password="oldPassword = $event"
       @update:new-password="newPassword = $event"
       @update:password-confirmation="passwordConfirmation = $event"
       @load-referrals="loadCustomerReferrals"
+      @load-rewards="loadCustomerRewards"
+      @set-reward-page="setRewardPage"
       @save-profile="saveProfile"
       @open-address-form="openAddressForm"
       @make-default-address="makeDefaultAddress"
@@ -3359,13 +3613,13 @@ watch(adminSearch, () => {
           <div class="card">
             <div class="card-body table-wrap">
               <table class="admin-table order-audit-table">
-                <thead><tr><th>{{ t('订单号') }}</th><th>{{ t('下单时间') }}</th><th>{{ t('收货人') }}</th><th>{{ t('商品数') }}</th><th>{{ t('商品金额') }}</th><th>{{ t('运费') }}</th><th>{{ t('优惠额') }}</th><th>{{ t('应付') }}</th><th class="payment-status-heading">{{ t('支付状态') }}</th><th>{{ t('操作') }}</th></tr></thead>
+                <thead><tr><th>{{ t('订单号') }}</th><th>{{ t('下单时间') }}</th><th>{{ t('收货人') }}</th><th>{{ t('商品数') }}</th><th>{{ t('商品金额') }}</th><th>{{ t('运费') }}</th><th>{{ t('优惠额') }}</th><th>{{ t('抵扣金') }}</th><th>{{ t('现金应付') }}</th><th class="payment-status-heading">{{ t('支付状态') }}</th><th>{{ t('操作') }}</th></tr></thead>
                 <tbody><tr v-for="order in auditOrders.items" :key="order.id">
                   <td><button class="link-button" type="button" @click="openAuditOrderDetail(order)">{{ order.orderNo }}</button></td>
                   <td>{{ formatDateTime(order.createdAt) }}</td>
                   <td>{{ order.customer?.name || order.customer?.email || '—' }}</td><td>{{ orderItemQuantity(order) }}</td>
-                  <td>{{ money(order.subtotal) }}</td><td>{{ money(order.shippingFee) }}</td><td>{{ money(order.discountAmount || 0) }}</td><td>{{ money(order.total) }}</td>
-                  <td class="payment-status-cell"><span v-if="order.status === 'cancelled'">—</span><span v-else :class="['status-badge', 'payment-status-badge', statusClass(order.paymentStatus)]"><span v-if="order.paymentStatus === 'pending_verification'" class="status-attention-icon" aria-hidden="true">!</span>{{ sellerStatusLabel(order.paymentStatus) }}</span></td>
+                  <td>{{ money(order.subtotal) }}</td><td>{{ money(order.shippingFee) }}</td><td>{{ money(order.discountAmount || 0) }}</td><td>{{ money(order.creditAmount || 0) }}</td><td>{{ money(order.total) }}</td>
+                  <td class="payment-status-cell"><span v-if="order.status === 'cancelled'">—</span><span v-else-if="order.creditAuditPending" :class="['status-badge', 'payment-status-badge', 'status-pending_verification']">{{ t('待人工审核') }}</span><span v-else :class="['status-badge', 'payment-status-badge', statusClass(order.paymentStatus)]"><span v-if="order.paymentStatus === 'pending_verification'" class="status-attention-icon" aria-hidden="true">!</span>{{ sellerStatusLabel(order.paymentStatus) }}</span></td>
                   <td><div class="audit-row-actions"><button v-if="order.auditStatus === 'pending' && order.status === 'pending'" class="btn btn-outline" type="button" :disabled="!!auditEditTarget || pendingActions.has('order-audit-load')" @click="openAuditOrderEdit(order)">{{ t('编辑') }}</button><button class="btn btn-outline" type="button" :disabled="!!auditEditTarget || pendingActions.has('order-audit-load')" @click="order.auditStatus === 'pending' ? openAuditOrder(order) : openAuditOrderDetail(order)">{{ order.auditStatus === 'pending' ? t('进入审核') : t('查看详情') }}</button></div></td>
                 </tr></tbody>
               </table>
@@ -3378,7 +3632,7 @@ watch(adminSearch, () => {
           </div>
         </section>
 
-        <section v-else-if="adminPage === 'orders'" class="panel active" id="panel-orders"><div class="stat-grid"><article class="stat-card"><span>{{ t('订单总数') }}</span><strong>{{ adminOrderSummary.allOrders || 0 }}</strong></article><article class="stat-card"><span>{{ t('待支付订单') }}</span><strong>{{ adminOrderSummary.pendingPaymentOrders || 0 }}</strong></article><article class="stat-card"><span>{{ t('待发货') }}</span><strong>{{ adminOrderSummary.notShippedOrders || 0 }}</strong></article><article class="stat-card"><span>{{ t('应付总额') }}</span><strong>{{ money(adminOrderSummary.grossOrderValue || 0) }}</strong></article><article class="stat-card"><span>{{ t('待收金额') }}</span><strong>{{ money(adminOrderSummary.pendingReceivableAmount || 0) }}</strong></article><article class="stat-card"><span>{{ t('已完成') }}</span><strong>{{ adminOrderSummary.completedOrders || 0 }}</strong></article><article class="stat-card"><span>{{ t('累计实收') }}</span><strong>{{ money(adminOrderSummary.paidAmount || 0) }}</strong></article></div><div class="filter-card seller-filter-card"><div class="filter-row"><div class="filter-group"><span class="fg-label">{{ t('日期') }}</span><div class="seg"><button v-for="item in [['all',t('全部时间')],['week',t('本周')],['lastweek',t('上周')],['month',t('本月')],['lastmonth',t('上月')]]" :key="item[0]" :class="{ active: adminDateFilter === item[0] }" @click="adminDateFilter = item[0]; adminDateFrom = ''; adminDateTo = ''; adminOrderPage = 1; loadAdminPage()">{{ t(item[1]) }}</button></div></div><div class="filter-group"><span class="fg-label">{{ t('区间') }}</span><CustomerDatePicker v-model="adminDateFrom" class="seller-date-control" :locale="language" :label="t('Start date')" :disabled="busy" :t="t" @apply="applyAdminDateRange('orders')" /><span>{{ t('至') }}</span><CustomerDatePicker v-model="adminDateTo" class="seller-date-control calendar-align-end" :locale="language" :label="t('End date')" :disabled="busy" :t="t" @apply="applyAdminDateRange('orders')" /></div></div><div class="filter-row"><div class="filter-group"><span class="fg-label">{{ t('付款') }}</span><div class="seg"><button v-for="item in [['all',t('全部')],['unpaid',t('待支付')],['pending_verification',t('待验证')],['partially_paid',t('部分支付')],['paid',t('已付清')]]" :key="item[0]" :class="{ active: adminPaymentFilter === item[0] }" @click="adminPaymentFilter = item[0]; adminOrderPage = 1; loadAdminPage()">{{ t(item[1]) }}</button></div></div><div class="filter-group"><span class="fg-label">{{ t('发货') }}</span><div class="seg"><button v-for="item in [['all',t('全部')],['not',t('待发货')],['partial',t('部分发货')],['shipped',t('全部已发货')]]" :key="item[0]" :class="{ active: adminShippingFilter === item[0] }" @click="adminShippingFilter = item[0]; adminOrderPage = 1; loadAdminPage()">{{ t(item[1]) }}</button></div></div><SellerSearchField class="seller-search" :loading="busy" @refresh="refreshAdminSearch"><input autocomplete="off" v-model="adminSearch" :placeholder="t('订单号 / 用户名 / 邮箱 / tracking number / 商品名 / 商品 SKU…')" @keyup.enter="adminOrderPage = 1; loadAdminPage()"></SellerSearchField><button class="btn btn-outline" :disabled="exportPreviewLoading || exportSubmitting" @click="startExport('orders')">{{ t('导出') }}</button></div></div><div class="card"><div class="card-body table-wrap"><table class="admin-table order-table"><thead><tr><th>{{ t('订单号') }}</th><th>{{ t('收货人') }}</th><th>{{ t('商品数') }}</th><th>{{ t('商品金额') }}</th><th>{{ t('运费') }}</th><th>{{ t('优惠额') }}</th><th>{{ t('应付') }}</th><th>{{ t('已付') }}</th><th>{{ t('待付') }}</th><th class="payment-status-heading">{{ t('支付状态') }}</th><th class="fulfillment-status-heading">{{ t('订单状态') }}</th><th>{{ t('操作') }}</th></tr></thead><tbody><tr v-for="order in visibleAdminOrders" :key="order.id"><td><button class="link-button" type="button" :disabled="pendingActions.has('admin-order-detail')" :aria-label="t('查看订单 {0} 的详情', [order.orderNo])" aria-haspopup="dialog" @click="openAdminOrderDetail(order)">{{ order.orderNo }}</button></td><td>{{ order.customer?.name || order.customer?.email || '—' }}</td><td>{{ order.items?.length || 0 }}</td><td>{{ money(order.subtotal) }}</td><td>{{ money(order.shippingFee) }}</td><td>{{ money(order.discountAmount || 0) }}</td><td>{{ money(order.total) }}</td><td>{{ money(order.paidAmount) }}</td><td>{{ money(order.remainingAmount) }}</td><td class="payment-status-cell"><span v-if="order.status === 'cancelled'">—</span><span v-else :class="['status-badge', 'payment-status-badge', statusClass(order.paymentStatus)]"><span v-if="order.paymentStatus === 'pending_verification'" class="status-attention-icon" aria-hidden="true">!</span>{{ sellerStatusLabel(order.paymentStatus) }}</span><small v-if="order.paymentLinkRequested && order.paymentStatus !== 'paid'" class="payment-link-request-note">{{ t('已申请在线支付链接') }}</small></td><td class="fulfillment-status-cell"><span :class="['status-badge', 'fulfillment-status-badge', statusClass(order.status)]">{{ sellerFulfillmentLabel(order.status, order.fulfillmentSummary) }}</span><small v-if="order.fulfillmentSummary?.started && !['received', 'completed'].includes(order.status)" class="seller-parcel-count">{{ order.fulfillmentSummary.parcelCount }} {{ t('包 · 已发') }} {{ order.fulfillmentSummary.shippedParcelCount }} {{ t('· 已收') }} {{ order.fulfillmentSummary.receivedParcelCount }}</small></td><td class="table-actions"><button v-if="order.paymentStatus !== 'paid' && order.status !== 'cancelled'" class="link-button" @click="confirmPayment({ id: order.id })">{{ t('登记收款') }}</button><button v-if="!['completed', 'cancelled'].includes(order.status)" class="link-button" type="button" @click="parcelManagerOrderId = order.id">{{ t('管理包裹') }}</button><button v-if="order.status === 'pending' && !order.fulfillmentSummary?.started" class="link-button" type="button" :disabled="pendingActions.has('order-return-audit')" @click="returnOrderToAudit(order)">{{ t('打回审核') }}</button><button v-if="order.status === 'received' && adminPermissions.includes('orders')" class="link-button" type="button" :disabled="orderCompletionLoading || orderCompletionSaving" @click="beginOrderCompletion(order)">{{ t('完成订单') }}</button></td></tr></tbody></table><div v-if="!visibleAdminOrders.length" class="table-empty">{{ t('暂无订单') }}</div></div><div class="admin-pagination"><span>{{ t('共 {0} 条 · 第 {1} / {2} 页', [adminOrders.total, adminOrders.page, adminOrders.totalPages]) }}</span><div><button :disabled="adminOrders.page <= 1" @click="setAdminOrderPage(adminOrders.page - 1)">‹</button><button v-for="page in adminOrderPageNumbers" :key="page" :class="{ active: adminOrders.page === page }" @click="setAdminOrderPage(page)">{{ page }}</button><button :disabled="adminOrders.page >= adminOrders.totalPages" @click="setAdminOrderPage(adminOrders.page + 1)">›</button></div></div></div></section>
+        <section v-else-if="adminPage === 'orders'" class="panel active" id="panel-orders"><div class="stat-grid"><article class="stat-card"><span>{{ t('订单总数') }}</span><strong>{{ adminOrderSummary.allOrders || 0 }}</strong></article><article class="stat-card"><span>{{ t('待支付订单') }}</span><strong>{{ adminOrderSummary.pendingPaymentOrders || 0 }}</strong></article><article class="stat-card"><span>{{ t('待发货') }}</span><strong>{{ adminOrderSummary.notShippedOrders || 0 }}</strong></article><article class="stat-card"><span>{{ t('应付总额') }}</span><strong>{{ money(adminOrderSummary.grossOrderValue || 0) }}</strong></article><article class="stat-card"><span>{{ t('待收金额') }}</span><strong>{{ money(adminOrderSummary.pendingReceivableAmount || 0) }}</strong></article><article class="stat-card"><span>{{ t('已完成') }}</span><strong>{{ adminOrderSummary.completedOrders || 0 }}</strong></article><article class="stat-card"><span>{{ t('累计实收') }}</span><strong>{{ money(adminOrderSummary.paidAmount || 0) }}</strong></article></div><div class="filter-card seller-filter-card"><div class="filter-row"><div class="filter-group"><span class="fg-label">{{ t('日期') }}</span><div class="seg"><button v-for="item in [['all',t('全部时间')],['week',t('本周')],['lastweek',t('上周')],['month',t('本月')],['lastmonth',t('上月')]]" :key="item[0]" :class="{ active: adminDateFilter === item[0] }" @click="adminDateFilter = item[0]; adminDateFrom = ''; adminDateTo = ''; adminOrderPage = 1; loadAdminPage()">{{ t(item[1]) }}</button></div></div><div class="filter-group"><span class="fg-label">{{ t('区间') }}</span><CustomerDatePicker v-model="adminDateFrom" class="seller-date-control" :locale="language" :label="t('Start date')" :disabled="busy" :t="t" @apply="applyAdminDateRange('orders')" /><span>{{ t('至') }}</span><CustomerDatePicker v-model="adminDateTo" class="seller-date-control calendar-align-end" :locale="language" :label="t('End date')" :disabled="busy" :t="t" @apply="applyAdminDateRange('orders')" /></div></div><div class="filter-row"><div class="filter-group"><span class="fg-label">{{ t('付款') }}</span><div class="seg"><button v-for="item in [['all',t('全部')],['unpaid',t('待支付')],['pending_verification',t('待验证')],['partially_paid',t('部分支付')],['paid',t('已付清')]]" :key="item[0]" :class="{ active: adminPaymentFilter === item[0] }" @click="adminPaymentFilter = item[0]; adminOrderPage = 1; loadAdminPage()">{{ t(item[1]) }}</button></div></div><div class="filter-group"><span class="fg-label">{{ t('发货') }}</span><div class="seg"><button v-for="item in [['all',t('全部')],['not',t('待发货')],['partial',t('部分发货')],['shipped',t('全部已发货')]]" :key="item[0]" :class="{ active: adminShippingFilter === item[0] }" @click="adminShippingFilter = item[0]; adminOrderPage = 1; loadAdminPage()">{{ t(item[1]) }}</button></div></div><SellerSearchField class="seller-search" :loading="busy" @refresh="refreshAdminSearch"><input autocomplete="off" v-model="adminSearch" :placeholder="t('订单号 / 用户名 / 邮箱 / tracking number / 商品名 / 商品 SKU…')" @keyup.enter="adminOrderPage = 1; loadAdminPage()"></SellerSearchField><button class="btn btn-outline" :disabled="exportPreviewLoading || exportSubmitting" @click="startExport('orders')">{{ t('导出') }}</button></div></div><div class="card"><div class="card-body table-wrap"><table class="admin-table order-table"><thead><tr><th>{{ t('订单号') }}</th><th>{{ t('收货人') }}</th><th>{{ t('商品数') }}</th><th>{{ t('商品金额') }}</th><th>{{ t('运费') }}</th><th>{{ t('优惠额') }}</th><th>{{ t('邀请奖励') }}</th><th>{{ t('现金应付') }}</th><th>{{ t('已付') }}</th><th>{{ t('待付') }}</th><th class="payment-status-heading">{{ t('支付状态') }}</th><th class="fulfillment-status-heading">{{ t('订单状态') }}</th><th>{{ t('操作') }}</th></tr></thead><tbody><tr v-for="order in visibleAdminOrders" :key="order.id"><td><button class="link-button" type="button" :disabled="pendingActions.has('admin-order-detail')" :aria-label="t('查看订单 {0} 的详情', [order.orderNo])" aria-haspopup="dialog" @click="openAdminOrderDetail(order)">{{ order.orderNo }}</button></td><td>{{ order.customer?.name || order.customer?.email || '—' }}</td><td>{{ order.items?.length || 0 }}</td><td>{{ money(order.subtotal) }}</td><td>{{ money(order.shippingFee) }}</td><td>{{ money(order.discountAmount || 0) }}</td><td>{{ money(order.creditAmount || 0) }}</td><td>{{ money(order.total) }}</td><td>{{ money(order.paidAmount) }}</td><td>{{ money(order.remainingAmount) }}</td><td class="payment-status-cell"><span v-if="order.status === 'cancelled'">—</span><span v-else :class="['status-badge', 'payment-status-badge', statusClass(order.paymentStatus)]"><span v-if="order.paymentStatus === 'pending_verification'" class="status-attention-icon" aria-hidden="true">!</span>{{ sellerStatusLabel(order.paymentStatus) }}</span><small v-if="Number(order.creditAmount) > 0 && Number(order.total) === 0 && order.status !== 'cancelled'" class="payment-link-request-note">{{ t('邀请奖励已全额抵扣') }}</small><small v-if="order.paymentLinkRequested && order.paymentStatus !== 'paid'" class="payment-link-request-note">{{ t('已申请在线支付链接') }}</small></td><td class="fulfillment-status-cell"><span :class="['status-badge', 'fulfillment-status-badge', statusClass(order.status)]">{{ sellerFulfillmentLabel(order.status, order.fulfillmentSummary) }}</span><small v-if="order.fulfillmentSummary?.started && !['received', 'completed'].includes(order.status)" class="seller-parcel-count">{{ order.fulfillmentSummary.parcelCount }} {{ t('包 · 已发') }} {{ order.fulfillmentSummary.shippedParcelCount }} {{ t('· 已收') }} {{ order.fulfillmentSummary.receivedParcelCount }}</small></td><td class="table-actions"><button v-if="order.paymentStatus !== 'paid' && order.status !== 'cancelled'" class="link-button" @click="confirmPayment({ id: order.id })">{{ t('登记收款') }}</button><button v-if="!['completed', 'cancelled'].includes(order.status)" class="link-button" type="button" @click="parcelManagerOrderId = order.id">{{ t('管理包裹') }}</button><button v-if="order.status === 'pending' && !order.fulfillmentSummary?.started" class="link-button" type="button" :disabled="pendingActions.has('order-return-audit')" @click="returnOrderToAudit(order)">{{ t('打回审核') }}</button><button v-if="order.status === 'received' && adminPermissions.includes('orders')" class="link-button" type="button" :disabled="orderCompletionLoading || orderCompletionSaving" @click="beginOrderCompletion(order)">{{ t('完成订单') }}</button></td></tr></tbody></table><div v-if="!visibleAdminOrders.length" class="table-empty">{{ t('暂无订单') }}</div></div><div class="admin-pagination"><span>{{ t('共 {0} 条 · 第 {1} / {2} 页', [adminOrders.total, adminOrders.page, adminOrders.totalPages]) }}</span><div><button :disabled="adminOrders.page <= 1" @click="setAdminOrderPage(adminOrders.page - 1)">‹</button><button v-for="page in adminOrderPageNumbers" :key="page" :class="{ active: adminOrders.page === page }" @click="setAdminOrderPage(page)">{{ page }}</button><button :disabled="adminOrders.page >= adminOrders.totalPages" @click="setAdminOrderPage(adminOrders.page + 1)">›</button></div></div></div></section>
 
         <section v-else-if="adminPage === 'finance' && adminMode !== 'billing'" class="panel active" id="panel-commissions">
           <div class="stat-grid">
@@ -3470,6 +3724,10 @@ watch(adminSearch, () => {
           </div>
         </section>
 
+        <section v-else-if="adminPage === 'credits'" class="panel active" id="panel-credits">
+          <SellerCreditPage :money="money" :format-date-time="formatDateTime" :language="language" />
+        </section>
+
         <section v-else-if="adminPage === 'products'" class="panel active" id="panel-products"><div class="card"><div class="card-body"><div class="toolbar seller-filter-row"><select autocomplete="off" v-model="adminCategoryFilter" @change="adminProductPage = 1; loadAdminPage()"><option value="all">{{ t('全部类目') }}</option><option v-for="category in adminCategories" :key="category.id" :value="String(category.id)">{{ category.name }}</option></select><div class="product-list-filter"><span class="fg-label">{{ t('类型') }}</span><div class="seg"><button v-for="item in [['all',t('全部')],['regular',t('正品')],['gift',t('赠品')]]" :key="item[0]" :class="{ active: adminProductType === item[0] }" @click="adminProductType = item[0]; adminProductPage = 1; loadAdminPage()">{{ t(item[1]) }}</button></div></div><div class="product-list-filter"><span class="fg-label">{{ t('状态') }}</span><div class="seg"><button v-for="item in [['all',t('全部')],['active',t('上架中')],['offline',t('已下架')]]" :key="item[0]" :class="{ active: adminProductStatus === item[0] }" @click="adminProductStatus = item[0]; adminProductPage = 1; loadAdminPage()">{{ t(item[1]) }}</button></div></div><SellerSearchField :loading="busy" @refresh="refreshAdminSearch"><input autocomplete="off" v-model="adminSearch" :placeholder="t('搜索商品名称 / SKU…')" @keyup.enter="adminProductPage = 1; loadAdminPage()"></SellerSearchField><button class="btn btn-outline product-price-csv-button" @click="openProductPriceCsv">{{ t('批量改价 CSV') }}</button><button class="btn product-add-button" @click="openProduct()">{{ t('＋ 新增商品') }}</button></div><div class="table-wrap"><table class="admin-table product-table"><thead><tr><th>{{ t('类目') }}</th><th>{{ t('商品名称') }}</th><th>SKU</th><th>COA</th><th><button class="table-sort-button" @click="toggleProductSort('price')">{{ t('价格') }} {{ adminProductSort.by === 'price' ? (adminProductSort.direction === 'asc' ? '↑' : '↓') : '↕' }}</button></th><th><button class="table-sort-button" @click="toggleProductSort('stock')">{{ t('库存') }} {{ adminProductSort.by === 'stock' ? (adminProductSort.direction === 'asc' ? '↑' : '↓') : '↕' }}</button></th><th>{{ t('状态') }}</th><th>{{ t('操作') }}</th></tr></thead><tbody><tr v-for="product in adminProducts.items" :key="product.id"><td>{{ product.category }}</td><td><span class="product-name-with-type"><strong>{{ product.name }}</strong><span v-if="product.productType === 'gift'" class="product-type-tag">{{ t('赠品') }}</span></span></td><td>{{ product.sku }}</td><td><template v-if="product.coas?.length"><button v-for="coa in product.coas" :key="coa.id" class="link-button product-coa-link" @click="openCertificate(coa)" :aria-label="t('在新标签页打开 {0} ', [coa.name])">{{ coa.name }}<span class="product-coa-access-icon" aria-hidden="true">↗</span></button></template><span v-else>—</span></td><td>{{ money(product.price) }}</td><td>{{ product.stock }}</td><td><span :class="['status-badge', product.active ? 'status-paid' : 'status-cancelled']">{{ product.active ? t('上架中') : t('已下架') }}</span></td><td><button class="link-button" @click="openProduct(product)">{{ t('编辑') }}</button><button class="link-button" @click="toggleProduct(product)">{{ product.active ? t('下架') : t('上架') }}</button><button class="link-button danger-link" :disabled="product.active" :title="product.active ? t('请先下架商品再删除') : t('删除商品')" @click="deleteProduct(product)">{{ t('删除') }}</button></td></tr></tbody></table><div v-if="!adminProducts.items.length" class="table-empty">{{ t('暂无商品') }}</div></div></div><div v-if="adminProducts.total" class="admin-pagination"><span>{{ t('共 {0} 条 · 第 {1} / {2} 页', [adminProducts.total, adminProducts.page, adminProducts.totalPages]) }}</span><div><button :disabled="adminProducts.page <= 1" @click="setAdminProductPage(1)">«</button><button :disabled="adminProducts.page <= 1" @click="setAdminProductPage(adminProducts.page - 1)">‹</button><button v-if="adminProductPageNumbers[0] > 1" @click="setAdminProductPage(1)">1</button><span v-if="adminProductPageNumbers[0] > 2">…</span><button v-for="page in adminProductPageNumbers" :key="page" :class="{ active: adminProducts.page === page }" @click="setAdminProductPage(page)">{{ page }}</button><span v-if="adminProductPageNumbers[adminProductPageNumbers.length - 1] < adminProducts.totalPages - 1">…</span><button v-if="adminProductPageNumbers[adminProductPageNumbers.length - 1] < adminProducts.totalPages" @click="setAdminProductPage(adminProducts.totalPages)">{{ adminProducts.totalPages }}</button><button :disabled="adminProducts.page >= adminProducts.totalPages" @click="setAdminProductPage(adminProducts.page + 1)">›</button><button :disabled="adminProducts.page >= adminProducts.totalPages" @click="setAdminProductPage(adminProducts.totalPages)">»</button></div></div></div></section>
 
         <section v-else-if="adminPage === 'certificates'" class="panel active" id="panel-coas"><div class="card"><div class="card-head"><div class="toolbar"><SellerSearchField :loading="busy" @refresh="refreshAdminSearch"><input autocomplete="off" v-model="adminSearch" :placeholder="t('搜索 COA 名称 / 商品名 / 商品 SKU…')" @keyup.enter="adminCertificatePage = 1; loadAdminPage()"></SellerSearchField><button class="btn" @click="openCertificateModal()">{{ t('＋ 新增 COA') }}</button></div></div><div class="card-body table-wrap"><table class="admin-table coa-table"><thead><tr><th>{{ t('COA 名称') }}</th><th>{{ t('Lot') }}</th><th>{{ t('Purity') }}</th><th>{{ t('Fill') }}</th><th>{{ t('Test Date') }}</th><th>{{ t('关联商品') }}</th><th>{{ t('操作') }}</th></tr></thead><tbody><tr v-for="item in adminCertificates.items" :key="item.id"><td>{{ item.name }}</td><td>{{ item.lot || '—' }}</td><td>{{ item.purity || '—' }}</td><td>{{ item.fill || '—' }}</td><td>{{ item.testDate || '—' }}</td><td><button v-if="item.productId && item.sku" class="link-button" @click="openCertificateProduct(item)">{{ item.sku }}</button><span v-else>—</span></td><td><button class="link-button" @click="openCertificate(item)">{{ t('查看证书') }}</button><button class="link-button" @click="openCertificateModal(item)">{{ t('编辑') }}</button><button class="link-button danger-link" @click="deleteCertificate(item)">{{ t('删除') }}</button></td></tr></tbody></table><div v-if="!adminCertificates.items.length" class="table-empty">{{ t('暂无 COA 文档') }}</div></div><div v-if="adminCertificates.total" class="admin-pagination"><span>{{ t('共 {0} 条 · 第 {1} / {2} 页', [adminCertificates.total, adminCertificates.page, adminCertificates.totalPages]) }}</span><div><button :disabled="adminCertificates.page <= 1" @click="setAdminCertificatePage(1)">«</button><button :disabled="adminCertificates.page <= 1" @click="setAdminCertificatePage(adminCertificates.page - 1)">‹</button><button v-if="adminCertificatePageNumbers[0] > 1" @click="setAdminCertificatePage(1)">1</button><span v-if="adminCertificatePageNumbers[0] > 2">…</span><button v-for="page in adminCertificatePageNumbers" :key="page" :class="{ active: adminCertificates.page === page }" @click="setAdminCertificatePage(page)">{{ page }}</button><span v-if="adminCertificatePageNumbers[adminCertificatePageNumbers.length - 1] < adminCertificates.totalPages - 1">…</span><button v-if="adminCertificatePageNumbers[adminCertificatePageNumbers.length - 1] < adminCertificates.totalPages" @click="setAdminCertificatePage(adminCertificates.totalPages)">{{ adminCertificates.totalPages }}</button><button :disabled="adminCertificates.page >= adminCertificates.totalPages" @click="setAdminCertificatePage(adminCertificates.page + 1)">›</button><button :disabled="adminCertificates.page >= adminCertificates.totalPages" @click="setAdminCertificatePage(adminCertificates.totalPages)">»</button></div></div></div></section>
@@ -3494,16 +3752,35 @@ watch(adminSearch, () => {
                   </div>
                 </div>
                 <SellerSearchField class="customer-filter-search" :loading="busy" @refresh="refreshAdminSearch"><input autocomplete="off" v-model="adminSearch" :placeholder="t('搜索用户码 / 姓名 / 邮箱…')" @input="searchAdminCustomers" @keyup.enter="applyAdminCustomerSearch"></SellerSearchField>
-                <button class="btn customer-add-button" @click="openUser()">{{ t('＋ 新增客户') }}</button>
+                <div class="customer-list-actions">
+                  <template v-if="customerBatchDeleteMode">
+                    <button class="btn btn-outline customer-batch-cancel-button" type="button" :disabled="customerDeleting" @click="cancelCustomerBatchDelete">{{ t('取消') }}</button>
+                    <button class="btn customer-batch-confirm-button" type="button" :disabled="customerDeleting || busy || !adminSelectedIds.length" @click="deleteSelectedCustomers">{{ customerDeleting ? t('正在删除…') : adminSelectedIds.length ? t('确认删除（{0}）', [adminSelectedIds.length]) : t('确认删除') }}</button>
+                  </template>
+                  <template v-else>
+                    <button class="btn btn-outline customer-batch-delete-button" type="button" :disabled="busy || !adminCustomers.items.length" @click="startCustomerBatchDelete">{{ t('批量删除') }}</button>
+                    <button class="btn customer-add-button" type="button" :disabled="customerDeleting" @click="openUser()">{{ t('＋ 新增客户') }}</button>
+                  </template>
+                </div>
               </div>
             </div>
             <div class="card-body table-wrap">
               <table class="admin-table">
-                <thead><tr><th>{{ t('用户码') }}</th><th>{{ t('用户') }}</th><th>{{ t('推荐人') }}</th><th>{{ t('客户类型') }}</th><th><button class="table-sort-button" @click="toggleCustomerSort('createdAt')">{{ t('注册时间') }} {{ adminCustomerSort.by === 'createdAt' ? (adminCustomerSort.direction === 'asc' ? '↑' : '↓') : '↕' }}</button></th><th><button class="table-sort-button" @click="toggleCustomerSort('lastLogin')">{{ t('最近访问') }} {{ adminCustomerSort.by === 'lastLogin' ? (adminCustomerSort.direction === 'asc' ? '↑' : '↓') : '↕' }}</button></th><th v-if="currentMerchant?.commissionEnabled">{{ t('推荐数') }}</th><th>{{ t('订单总数') }}</th><th>{{ t('待支付订单') }}</th><th>{{ t('操作') }}</th></tr></thead>
+                <thead><tr><th v-if="customerBatchDeleteMode" class="customer-check-cell"><input type="checkbox" :aria-label="t('全选本页客户')" :checked="adminCustomerPageAllSelected" :disabled="customerDeleting || !adminCustomers.items.length" @change="toggleCustomerPageSelection"></th><th>{{ t('用户码') }}</th><th>{{ t('用户') }}</th><th>{{ t('推荐人') }}</th><th>{{ t('客户类型') }}</th><th><button class="table-sort-button" @click="toggleCustomerSort('creditBalance')">{{ t('抵扣金余额') }} {{ adminCustomerSort.by === 'creditBalance' ? (adminCustomerSort.direction === 'asc' ? '↑' : '↓') : '↕' }}</button></th><th><button class="table-sort-button" @click="toggleCustomerSort('createdAt')">{{ t('注册时间') }} {{ adminCustomerSort.by === 'createdAt' ? (adminCustomerSort.direction === 'asc' ? '↑' : '↓') : '↕' }}</button></th><th><button class="table-sort-button" @click="toggleCustomerSort('lastLogin')">{{ t('最近访问') }} {{ adminCustomerSort.by === 'lastLogin' ? (adminCustomerSort.direction === 'asc' ? '↑' : '↓') : '↕' }}</button></th><th v-if="currentMerchant?.commissionEnabled">{{ t('推荐数') }}</th><th>{{ t('订单总数') }}</th><th>{{ t('待支付订单') }}</th><th>{{ t('操作') }}</th></tr></thead>
                 <tbody>
                   <tr v-for="item in adminCustomers.items" :key="item.id">
+                    <td v-if="customerBatchDeleteMode" class="customer-check-cell"><input type="checkbox" :aria-label="t('选择客户 {0}', [item.name || item.userCode])" :checked="adminSelectedIds.includes(item.id)" :disabled="customerDeleting" @change="toggleCustomerSelection(item)"></td>
                     <td><div class="customer-code-cell"><span class="customer-tier-mark">{{ item.priceTier || 'V1' }}</span><span>{{ item.userCode }}</span></div></td>
-                    <td><strong>{{ item.name }}</strong><small>{{ item.email }}</small></td>
+                    <td>
+                      <div class="customer-name-line">
+                        <strong>{{ item.name }}</strong>
+                        <span v-if="!item.active" class="customer-disabled-badge" :title="t('已禁用')">
+                          <svg aria-hidden="true" viewBox="0 0 20 20"><circle cx="10" cy="10" r="7.5"></circle><path d="M5.2 5.2l9.6 9.6"></path></svg>
+                          <span>{{ t('已禁用') }}</span>
+                        </span>
+                      </div>
+                      <small>{{ item.email }}</small>
+                    </td>
                     <td>
                       <template v-if="item.referrerName">
                         <span>{{ item.referrerName }}</span>
@@ -3512,12 +3789,13 @@ watch(adminSearch, () => {
                       <span v-else>-</span>
                     </td>
                     <td>{{ item.customerType === 'partner' ? t('合作伙伴') : t('固定客户') }}</td>
+                    <td><strong class="customer-credit-balance">{{ money(item.creditBalance || 0) }}</strong></td>
                     <td>{{ formatDate(item.createdAt) }}</td>
-                    <td><span>{{ formatDate(item.lastLogin) }}</span><small>{{ t('访问次数') }} {{ item.requestCount || 0 }}</small></td>
+                    <td><span>{{ formatDate(item.lastLogin) }}</span><small>{{ t('访问次数') }} {{ item.requestCount || 0 }}</small><small>IP {{ item.lastVisitIp || '—' }}</small></td>
                     <td v-if="currentMerchant?.commissionEnabled"><button class="link-button" type="button" :aria-label="t('查看 {0} 推荐的客户', [item.name])" @click="openCustomerReferrals(item)">{{ item.referralCount || 0 }}</button></td>
                     <td><button class="link-button" type="button" :aria-label="t('查看 {0} 的订单记录', [item.name])" @click="openCustomerOrders(item, 1, true)">{{ item.orderCount || 0 }}</button></td>
                     <td><button class="link-button" type="button" :aria-label="t('查看 {0} 的待支付订单', [item.name])" @click="openCustomerOrders(item, 1, true, 'payable')">{{ item.unpaidCount || 0 }}</button></td>
-                    <td><button class="link-button" @click="openUser(item)">{{ t('编辑') }}</button><button class="link-button" @click="toggleUser(item)">{{ item.active ? t('禁用') : t('启用') }}</button></td>
+                    <td><button class="link-button" type="button" @click="sellerRewardCustomer = item">{{ t('奖励记录') }}</button><button class="link-button" @click="openUser(item)">{{ t('编辑') }}</button><button class="link-button" @click="toggleUser(item)">{{ item.active ? t('禁用') : t('启用') }}</button></td>
                   </tr>
                 </tbody>
               </table>
@@ -3623,6 +3901,14 @@ watch(adminSearch, () => {
     <AppModal v-if="categoryModalOpen" :label="categoryEditingId ? t('编辑类目') : t('新增类目')" content-class="seller-modal" @close="categoryModalOpen = false"><h2 class="modal-title">{{ categoryEditingId ? t('编辑类目') : t('新增类目') }}</h2><label class="form-group">{{ t('类目名字') }}<input autocomplete="off" v-model="categoryDraft.name"></label><label class="form-group">{{ t('排序') }}<input autocomplete="off" v-model.number="categoryDraft.sortNo" type="number" min="1"></label><label class="checkbox-field"><input autocomplete="off" v-model="categoryDraft.active" type="checkbox"> {{ t('启用') }}</label><div class="modal-actions"><button class="modal-cancel" @click="categoryModalOpen = false">{{ t('取消') }}</button><button class="modal-save" @click="createCategory">{{ t('保存') }}</button></div></AppModal>
     <AppModal v-if="certificateModalOpen" :label="certificateEditingId ? t('编辑 COA') : t('新增 COA')" content-class="seller-modal" @close="certificateModalOpen = false"><h2 class="modal-title">{{ certificateEditingId ? t('编辑 COA') : t('新增 COA') }}</h2><label class="form-group">{{ t('COA 名称') }}<input autocomplete="off" v-model="certificateDraft.name" required></label><div class="form-group"><span>{{ t('Certificate file') }}</span><SellerFilePicker v-model="certificateFile" :label="t('Certificate file')" accept="application/pdf,image/png,image/jpeg" :required="!certificateCurrentFileUuid" /><small v-if="certificateCurrentFileUuid">{{ t('当前证书文件已保存；选择文件可替换。') }}</small></div><div class="form-grid"><label class="form-group">{{ t('Lot') }}<input autocomplete="off" v-model="certificateDraft.lot"></label><label class="form-group">{{ t('Purity') }}<input autocomplete="off" v-model="certificateDraft.purity"></label><label class="form-group">{{ t('Fill') }}<input autocomplete="off" v-model="certificateDraft.fill"></label><div class="form-group"><span>{{ t('Test Date') }}</span><CustomerDatePicker v-model="certificateDraft.testDate" class="seller-date-control seller-date-field" :locale="language" :label="t('Test Date')" :disabled="busy" :t="t" required /></div></div><div class="form-group coa-product-select"><label for="coa-product-search">{{ t('关联商品（选填）') }}</label><SellerSearchField :loading="certificateProductOptionsLoading" @refresh="refreshCertificateProducts"><input id="coa-product-search" v-model="certificateProductSearch" autocomplete="off" :placeholder="t('搜索 SKU 或商品名称')" role="combobox" :aria-expanded="certificateProductOptionsOpen" aria-controls="coa-product-options" @focus="certificateProductOptionsOpen = true" @input="searchCertificateProducts" @blur="certificateProductOptionsOpen = false"></SellerSearchField><div v-if="certificateProductOptionsOpen" id="coa-product-options" class="coa-product-options" role="listbox"><p v-if="certificateProductOptionsLoading" class="coa-product-options-message">{{ t('正在搜索商品…') }}</p><button v-for="product in certificateProductOptions" :key="product.id" type="button" role="option" :aria-selected="certificateDraft.productId === String(product.id)" @mousedown.prevent="selectCertificateProduct(product)"><strong>{{ product.sku }}</strong><span>{{ product.name }}</span></button><p v-if="!certificateProductOptionsLoading && !certificateProductOptions.length" class="coa-product-options-message">{{ t('没有可关联的商品') }}</p></div><small v-if="selectedCertificateProduct">{{ t('已选择：') }}{{ selectedCertificateProduct.sku }} · {{ selectedCertificateProduct.name }} <button class="link-button" type="button" @click="certificateDraft.productId = ''; selectedCertificateProduct = null; certificateProductSearch = ''">{{ t('清除') }}</button></small></div><div class="modal-actions"><button class="modal-cancel" @click="certificateModalOpen = false">{{ t('取消') }}</button><button class="modal-save" @click="createCertificate">{{ t('保存') }}</button></div></AppModal>
     <AppModal v-if="certificateProductDetailOpen" :label="t('关联商品详情')" content-class="seller-modal coa-product-detail-modal" @close="certificateProductDetailOpen = false"><div class="panel-header"><div><p class="eyebrow">{{ t('关联商品') }}</p><h2 class="modal-title">{{ certificateProductDetail?.name || t('商品详情') }}</h2></div><button class="close-button" :aria-label="t('关闭')" @click="certificateProductDetailOpen = false">×</button></div><p v-if="certificateProductDetailLoading" class="coa-product-detail-loading">{{ t('正在加载商品详情…') }}</p><dl v-else-if="certificateProductDetail" class="coa-product-detail-list"><div><dt>SKU</dt><dd>{{ certificateProductDetail.sku }}</dd></div><div><dt>{{ t('类目') }}</dt><dd>{{ certificateProductDetail.category || '—' }}</dd></div><div><dt>{{ t('类型') }}</dt><dd>{{ certificateProductDetail.productType === 'gift' ? t('赠品') : t('正品') }}</dd></div><div><dt>{{ t('基础价格') }}</dt><dd>{{ money(certificateProductDetail.basePrice) }}</dd></div><div><dt>{{ t('库存') }}</dt><dd>{{ certificateProductDetail.stock }}</dd></div><div><dt>{{ t('状态') }}</dt><dd>{{ certificateProductDetail.active ? t('上架中') : t('已下架') }}</dd></div><div class="coa-product-detail-description"><dt>{{ t('商品描述') }}</dt><dd>{{ certificateProductDetail.description || '—' }}</dd></div></dl></AppModal>
+    <SellerCustomerRewardModal
+      v-if="sellerRewardCustomer"
+      :customer="sellerRewardCustomer"
+      :money="money"
+      :format-date-time="formatDateTime"
+      @close="sellerRewardCustomer = null"
+      @updated="loadAdminPage()"
+    />
     <AppModal v-if="userModalOpen" :label="userEditingId ? t('编辑客户') : t('新增客户')" content-class="seller-modal customer-modal" @close="closeUserModal">
       <h2 class="modal-title">{{ userEditingId ? t('编辑客户') : t('新增客户') }}</h2>
       <form class="customer-user-form" novalidate @submit.prevent="saveUser">
@@ -3735,7 +4021,7 @@ watch(adminSearch, () => {
               <tr v-for="item in customerOrders.items" :key="item.id">
                 <td><span class="customer-order-number"><button class="link-button" @click="openCustomerOrderDetail(selectedAdminCustomer, item)">{{ item.orderNo }}</button><button class="billing-copy-button" type="button" :aria-label="t('复制订单号 {0}', [item.orderNo])" @click.stop="copyOrderNumber(item.orderNo)"><svg aria-hidden="true" viewBox="0 0 18 18"><rect x="6" y="3" width="9" height="11" rx="1"></rect><path d="M12 15H4a1 1 0 0 1-1-1V5"></path></svg></button></span></td>
                 <td><div class="customer-order-products"><span v-for="product in item.items || []" :key="product.productId">{{ product.name }} × {{ product.quantity }}</span><span v-if="!item.items?.length">—</span></div></td>
-                <td>{{ sellerStatusLabel(item.status) }}</td><td><span :class="['status-badge', 'customer-payment-status', `customer-payment-${item.paymentStatus}`]">{{ sellerStatusLabel(item.paymentStatus) }}</span></td><td>{{ money(item.total) }}<small class="muted">{{ t('已收') }} {{ money(item.paidAmount) }} {{ t('· 待收') }} {{ money(item.remainingAmount) }}</small></td><td>{{ formatDateTime(item.createdAt) }}</td>
+                <td>{{ sellerStatusLabel(item.status) }}</td><td><span :class="['status-badge', 'customer-payment-status', `customer-payment-${item.paymentStatus}`]">{{ sellerStatusLabel(item.paymentStatus) }}</span></td><td>{{ money(item.total) }}<small v-if="Number(item.creditAmount) > 0" class="muted">{{ t('抵扣金') }} {{ money(item.creditAmount) }}</small><small class="muted">{{ t('已收') }} {{ money(item.paidAmount) }} {{ t('· 待收') }} {{ money(item.remainingAmount) }}</small></td><td>{{ formatDateTime(item.createdAt) }}</td>
               </tr>
             </tbody>
           </table>
@@ -3763,7 +4049,7 @@ watch(adminSearch, () => {
         <div class="modal-actions"><button class="modal-cancel" :disabled="customerReferrals.page <= 1" @click="openCustomerReferrals(selectedAdminCustomer, customerReferrals.page - 1)">{{ t('上一页') }}</button><span>{{ t('第') }} {{ customerReferrals.page }} / {{ customerReferrals.totalPages }} {{ t('页') }}</span><button class="modal-cancel" :disabled="customerReferrals.page >= customerReferrals.totalPages" @click="openCustomerReferrals(selectedAdminCustomer, customerReferrals.page + 1)">{{ t('下一页') }}</button></div>
       </div>
     </AppModal>
-    <AppModal v-if="financeOrderDetail" :label="`${customerOrderDetailOpen || adminOrderDetailOpen ? t('订单详情') : t('关联订单详情')} ${financeOrderDetail.orderNo}`" content-class="seller-modal seller-order-detail-modal" @close="closeFinanceOrderDetail"><div class="panel-header"><div><p class="eyebrow">{{ customerOrderDetailOpen || adminOrderDetailOpen ? t('订单详情') : t('关联订单详情') }}</p><div class="seller-order-detail-title-row"><h2 class="modal-title">{{ financeOrderDetail.orderNo }}</h2><span v-if="financeOrderDetail.status" :class="['status-badge', 'seller-order-state-tag', statusClass(financeOrderDetail.status)]" :aria-label="t('订单状态：{0}', [sellerFulfillmentLabel(financeOrderDetail.status, financeOrderDetail.fulfillmentSummary)])">{{ sellerFulfillmentLabel(financeOrderDetail.status, financeOrderDetail.fulfillmentSummary) }}</span><button v-if="financeOrderDetail.items?.length" class="seller-order-copy-button" type="button" :aria-label="t('复制订单信息')" :title="t('复制订单信息')" @click="copyOrderDetails"><svg aria-hidden="true" viewBox="0 0 18 18"><rect x="6" y="3" width="9" height="11" rx="1"></rect><path d="M12 15H4a1 1 0 0 1-1-1V5"></path></svg><span>{{ t('复制订单') }}</span></button><span v-if="orderCopyFeedback" :class="['seller-order-copy-feedback', `is-${orderCopyFeedbackKind}`]" :role="orderCopyFeedbackKind === 'error' ? 'alert' : 'status'">{{ t(orderCopyFeedback) }}</span></div></div><button class="close-button" @click="closeFinanceOrderDetail">×</button></div><p v-if="adminOrderDetailOpen && pendingActions.has('admin-order-detail')" class="admin-order-detail-feedback" role="status">{{ t('正在加载订单详情…') }}</p><div v-else-if="adminOrderDetailOpen && adminOrderDetailError" class="admin-order-detail-feedback" role="alert"><p>{{ t(adminOrderDetailError) }}</p><button class="btn btn-outline" type="button" @click="openAdminOrderDetail(financeOrderDetail)">{{ t('重新加载') }}</button></div><template v-else><div v-if="adminOrderDetailOpen" class="detail-items"><div><span>{{ t('用户 email') }}</span><strong class="order-email-copy-value">{{ financeOrderDetail.customer?.email || '—' }}<button v-if="financeOrderDetail.customer?.email" class="order-item-copy-button" type="button" :aria-label="t('复制用户 email')" :title="t('复制用户 email')" @click="copyCustomerValue(financeOrderDetail.customer.email, '复制成功')"><svg aria-hidden="true" viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="11" rx="1.5"></rect><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-7A1.5 1.5 0 0 0 3 5.5v8A1.5 1.5 0 0 0 4.5 15H7"></path></svg></button></strong></div><div><span>{{ t('客户 / 收货人') }}</span><strong>{{ financeOrderDetail.customer?.name || financeOrderDetail.customer?.email || '—' }} / {{ financeOrderDetail.address?.name || '—' }}</strong></div><div><span>{{ t('收货地址') }}</span><strong>{{ [financeOrderDetail.address?.street, financeOrderDetail.address?.apt, financeOrderDetail.address?.city, financeOrderDetail.address?.region, financeOrderDetail.address?.postalCode, financeOrderDetail.address?.phone].filter(Boolean).join(', ') || '—' }}</strong></div><div><span>{{ t('买家备注') }}</span><strong>{{ financeOrderDetail.buyerNote || '—' }}</strong></div></div><div class="detail-items"><div v-for="(item, index) in financeOrderDetail.items" :key="item.productId || index"><span class="order-item-detail"><span class="product-name-with-type"><span>{{ item.name }} × {{ item.quantity }}</span><span v-if="item.productType === 'gift'" class="product-type-tag">{{ t('赠品') }}</span></span><button class="order-item-copy-button" type="button" :aria-label="t('复制商品详情：{0}', [item.name])" :title="t('复制商品详情')" @click="copyOrderItemDetails(item)"><svg aria-hidden="true" viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="11" rx="1.5"></rect><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-7A1.5 1.5 0 0 0 3 5.5v8A1.5 1.5 0 0 0 4.5 15H7"></path></svg></button></span><strong>{{ money(item.lineTotal) }}</strong></div></div><div class="summary-lines"><div><span>{{ t('商品金额') }}</span><strong>{{ money(financeOrderDetail.subtotal) }}</strong></div><div><span>{{ t('运费') }}</span><strong>{{ money(financeOrderDetail.shippingFee) }}</strong></div><div v-if="Number(financeOrderDetail.discountAmount) > 0"><span>{{ t('优惠额') }}</span><strong>−{{ money(financeOrderDetail.discountAmount) }}</strong></div><div class="summary-total"><span>{{ t('订单总额') }}</span><strong>{{ money(financeOrderDetail.total) }}</strong></div><div><span>{{ t('累计已收') }}</span><strong>{{ money(financeOrderDetail.paidAmount) }}</strong></div><div><span>{{ t('剩余待收') }}</span><strong>{{ money(financeOrderDetail.remainingAmount) }}</strong></div></div><OrderPaymentRecords v-if="financeOrderDetail.auditStatus === 'approved'" :order-id="financeOrderDetail.id" area="admin" :t="sellerPaymentText" :money="money" :format-date-time="formatDateTime" @copy-value="copyCustomerValue"><template #status><span v-if="financeOrderDetail.status !== 'cancelled' && financeOrderDetail.paymentStatus" :class="['status-badge', 'seller-order-state-tag', statusClass(financeOrderDetail.paymentStatus)]" :aria-label="t('支付状态：{0}', [sellerStatusLabel(financeOrderDetail.paymentStatus)])">{{ sellerStatusLabel(financeOrderDetail.paymentStatus) }}</span></template></OrderPaymentRecords><section v-if="adminOrderDetailOpen || financeOrderSource" class="admin-order-timeline"><h3>{{ t('履约进度') }}</h3><div v-if="financeOrderDetail.status === 'cancelled'" class="admin-order-cancelled">{{ t('订单已取消，后续履约已停止。') }}</div><ol><li v-for="stage in adminFulfillmentStages" :key="stage.key" :class="fulfillmentStageState(financeOrderDetail.status, financeOrderDetail.fulfillmentSummary, stage.key)"><span class="admin-timeline-marker" aria-hidden="true"></span><div><strong>{{ t(fulfillmentStageTitle(stage, financeOrderDetail.status, financeOrderDetail.fulfillmentSummary)) }}</strong><span>{{ t(fulfillmentStageStateLabel(fulfillmentStageState(financeOrderDetail.status, financeOrderDetail.fulfillmentSummary, stage.key))) }}</span></div></li></ol></section><section class="admin-order-parcels"><h3>{{ t('包裹与物流') }}</h3><button v-if="adminPermissions.includes('orders') && !['completed', 'cancelled'].includes(financeOrderDetail.status)" class="link-button" type="button" @click="parcelManagerOrderId = financeOrderDetail.id">{{ t('管理包裹') }}</button><OrderParcelList :parcels="financeOrderDetail.parcels || []" seller :format-date-time="formatDateTime" /></section><section v-if="adminOrderDetailOpen || financeOrderSource" class="admin-order-events"><h3>{{ t('操作记录') }}</h3><p v-if="!financeOrderDetail.events?.length" class="muted">{{ t('暂无操作记录') }}</p><article v-for="(event, index) in financeOrderDetail.events" :key="index" class="admin-order-event"><header><strong>{{ t(orderEventLabel(event)) }}</strong><time>{{ formatDateTime(event.occurredAt) }}</time></header><div class="admin-order-event-content"><p class="admin-order-event-actor">{{ t('操作人：') }}{{ event.actorName || t('未知操作人') }}</p><p class="admin-order-event-note">{{ event.note || t('无备注') }}</p><div v-if="event.files?.length" class="admin-order-event-files"><button v-for="file in event.files" :key="file.fileUuid" type="button" :aria-label="t('放大查看 {0} 操作图片', [t(orderEventLabel(event))])" @click="orderImagePreviewUrl = file.url"><img :src="file.url" :alt="t('履约操作图片')"></button></div></div></article></section><p class="muted" v-if="financeOrderSource && !customerOrderDetailOpen && !adminOrderDetailOpen">{{ t('关联记录：') }}{{ financeOrderSource.billNo || financeOrderSource.orderNo || financeOrderSource.id }}</p></template></AppModal>
+    <AppModal v-if="financeOrderDetail" :label="`${customerOrderDetailOpen || adminOrderDetailOpen ? t('订单详情') : t('关联订单详情')} ${financeOrderDetail.orderNo}`" content-class="seller-modal seller-order-detail-modal" @close="closeFinanceOrderDetail"><div class="panel-header"><div><p class="eyebrow">{{ customerOrderDetailOpen || adminOrderDetailOpen ? t('订单详情') : t('关联订单详情') }}</p><div class="seller-order-detail-title-row"><h2 class="modal-title">{{ financeOrderDetail.orderNo }}</h2><span v-if="financeOrderDetail.status" :class="['status-badge', 'seller-order-state-tag', statusClass(financeOrderDetail.status)]" :aria-label="t('订单状态：{0}', [sellerFulfillmentLabel(financeOrderDetail.status, financeOrderDetail.fulfillmentSummary)])">{{ sellerFulfillmentLabel(financeOrderDetail.status, financeOrderDetail.fulfillmentSummary) }}</span><button v-if="financeOrderDetail.items?.length" class="seller-order-copy-button" type="button" :aria-label="t('复制订单信息')" :title="t('复制订单信息')" @click="copyOrderDetails"><svg aria-hidden="true" viewBox="0 0 18 18"><rect x="6" y="3" width="9" height="11" rx="1"></rect><path d="M12 15H4a1 1 0 0 1-1-1V5"></path></svg><span>{{ t('复制订单') }}</span></button><span v-if="orderCopyFeedback" :class="['seller-order-copy-feedback', `is-${orderCopyFeedbackKind}`]" :role="orderCopyFeedbackKind === 'error' ? 'alert' : 'status'">{{ t(orderCopyFeedback) }}</span></div></div><button class="close-button" @click="closeFinanceOrderDetail">×</button></div><p v-if="adminOrderDetailOpen && pendingActions.has('admin-order-detail')" class="admin-order-detail-feedback" role="status">{{ t('正在加载订单详情…') }}</p><div v-else-if="adminOrderDetailOpen && adminOrderDetailError" class="admin-order-detail-feedback" role="alert"><p>{{ t(adminOrderDetailError) }}</p><button class="btn btn-outline" type="button" @click="openAdminOrderDetail(financeOrderDetail)">{{ t('重新加载') }}</button></div><template v-else><p v-if="financeOrderDetail.creditAuditPending" class="muted" role="status">{{ t('邀请奖励已全额抵扣现金应付，但订单仍需人工审核通过后才能进入履约。') }}</p><div v-if="adminOrderDetailOpen" class="detail-items"><div><span>{{ t('用户 email') }}</span><strong class="order-email-copy-value">{{ financeOrderDetail.customer?.email || '—' }}<button v-if="financeOrderDetail.customer?.email" class="order-item-copy-button" type="button" :aria-label="t('复制用户 email')" :title="t('复制用户 email')" @click="copyCustomerValue(financeOrderDetail.customer.email, '复制成功')"><svg aria-hidden="true" viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="11" rx="1.5"></rect><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-7A1.5 1.5 0 0 0 3 5.5v8A1.5 1.5 0 0 0 4.5 15H7"></path></svg></button></strong></div><div><span>{{ t('客户 / 收货人') }}</span><strong>{{ financeOrderDetail.customer?.name || financeOrderDetail.customer?.email || '—' }} / {{ financeOrderDetail.address?.name || '—' }}</strong></div><div><span>{{ t('收货地址') }}</span><strong>{{ [financeOrderDetail.address?.street, financeOrderDetail.address?.apt, financeOrderDetail.address?.city, financeOrderDetail.address?.region, financeOrderDetail.address?.postalCode, financeOrderDetail.address?.phone].filter(Boolean).join(', ') || '—' }}</strong></div><div><span>{{ t('买家备注') }}</span><strong>{{ financeOrderDetail.buyerNote || '—' }}</strong></div></div><div class="detail-items"><div v-for="(item, index) in financeOrderDetail.items" :key="item.productId || index"><span class="order-item-detail"><span class="product-name-with-type"><span>{{ item.name }} × {{ item.quantity }}</span><span v-if="item.productType === 'gift'" class="product-type-tag">{{ t('赠品') }}</span></span><button class="order-item-copy-button" type="button" :aria-label="t('复制商品详情：{0}', [item.name])" :title="t('复制商品详情')" @click="copyOrderItemDetails(item)"><svg aria-hidden="true" viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="11" rx="1.5"></rect><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-7A1.5 1.5 0 0 0 3 5.5v8A1.5 1.5 0 0 0 4.5 15H7"></path></svg></button></span><strong>{{ money(item.lineTotal) }}</strong></div></div><div class="summary-lines"><div><span>{{ t('商品金额') }}</span><strong>{{ money(financeOrderDetail.subtotal) }}</strong></div><div><span>{{ t('运费') }}</span><strong>{{ money(financeOrderDetail.shippingFee) }}</strong></div><div v-if="Number(financeOrderDetail.discountAmount) > 0"><span>{{ t('优惠额') }}</span><strong>−{{ money(financeOrderDetail.discountAmount) }}</strong></div><div v-if="Number(financeOrderDetail.creditAmount) > 0"><span>{{ t('邀请奖励抵扣') }}</span><strong>−{{ money(financeOrderDetail.creditAmount) }}</strong></div><div class="summary-total"><span>{{ t(Number(financeOrderDetail.creditAmount) > 0 ? '现金应付' : '订单总额') }}</span><strong>{{ money(financeOrderDetail.total) }}</strong></div><div><span>{{ t('累计已收') }}</span><strong>{{ money(financeOrderDetail.paidAmount) }}</strong></div><div><span>{{ t('剩余待收') }}</span><strong>{{ money(financeOrderDetail.remainingAmount) }}</strong></div></div><OrderPaymentRecords v-if="financeOrderDetail.auditStatus === 'approved'" :order-id="financeOrderDetail.id" area="admin" :t="sellerPaymentText" :money="money" :format-date-time="formatDateTime" @copy-value="copyCustomerValue"><template #status><span v-if="financeOrderDetail.status !== 'cancelled' && financeOrderDetail.paymentStatus" :class="['status-badge', 'seller-order-state-tag', statusClass(financeOrderDetail.paymentStatus)]" :aria-label="t('支付状态：{0}', [sellerStatusLabel(financeOrderDetail.paymentStatus)])">{{ sellerStatusLabel(financeOrderDetail.paymentStatus) }}</span></template></OrderPaymentRecords><section v-if="adminOrderDetailOpen || financeOrderSource" class="admin-order-timeline"><h3>{{ t('履约进度') }}</h3><div v-if="financeOrderDetail.status === 'cancelled'" class="admin-order-cancelled">{{ t('订单已取消，后续履约已停止。') }}</div><ol><li v-for="stage in adminFulfillmentStages" :key="stage.key" :class="fulfillmentStageState(financeOrderDetail.status, financeOrderDetail.fulfillmentSummary, stage.key)"><span class="admin-timeline-marker" aria-hidden="true"></span><div><strong>{{ t(fulfillmentStageTitle(stage, financeOrderDetail.status, financeOrderDetail.fulfillmentSummary)) }}</strong><span>{{ t(fulfillmentStageStateLabel(fulfillmentStageState(financeOrderDetail.status, financeOrderDetail.fulfillmentSummary, stage.key))) }}</span></div></li></ol></section><section class="admin-order-parcels"><h3>{{ t('包裹与物流') }}</h3><button v-if="adminPermissions.includes('orders') && !['completed', 'cancelled'].includes(financeOrderDetail.status)" class="link-button" type="button" @click="parcelManagerOrderId = financeOrderDetail.id">{{ t('管理包裹') }}</button><OrderParcelList :parcels="financeOrderDetail.parcels || []" seller :format-date-time="formatDateTime" /></section><section v-if="adminOrderDetailOpen || financeOrderSource" class="admin-order-events"><h3>{{ t('操作记录') }}</h3><p v-if="!financeOrderDetail.events?.length" class="muted">{{ t('暂无操作记录') }}</p><article v-for="(event, index) in financeOrderDetail.events" :key="index" class="admin-order-event"><header><strong>{{ t(orderEventLabel(event)) }}</strong><time>{{ formatDateTime(event.occurredAt) }}</time></header><div class="admin-order-event-content"><p class="admin-order-event-actor">{{ t('操作人：') }}{{ event.actorName || t('未知操作人') }}</p><p class="admin-order-event-note">{{ event.note || t('无备注') }}</p><div v-if="event.files?.length" class="admin-order-event-files"><button v-for="file in event.files" :key="file.fileUuid" type="button" :aria-label="t('放大查看 {0} 操作图片', [t(orderEventLabel(event))])" @click="orderImagePreviewUrl = file.url"><img :src="file.url" :alt="t('履约操作图片')"></button></div></div></article></section><p class="muted" v-if="financeOrderSource && !customerOrderDetailOpen && !adminOrderDetailOpen">{{ t('关联记录：') }}{{ financeOrderSource.billNo || financeOrderSource.orderNo || financeOrderSource.id }}</p></template></AppModal>
     <div v-if="orderImagePreviewUrl" class="order-image-lightbox" role="dialog" aria-modal="true" :aria-label="t('履约操作图片预览')" tabindex="-1" @click.self="orderImagePreviewUrl = ''" @keydown.esc="orderImagePreviewUrl = ''"><button class="order-image-lightbox-close" type="button" :aria-label="t('关闭图片预览')" @click="orderImagePreviewUrl = ''">×</button><img :src="orderImagePreviewUrl" :alt="t('履约操作图片放大预览')"></div>
     <AppModal v-if="orderCompletionOpen && orderCompletionTarget" :label="t('确认订单完成')" content-class="seller-modal" @close="closeOrderCompletion">
       <form @submit.prevent="completeAdminOrder">
@@ -3794,10 +4080,11 @@ watch(adminSearch, () => {
       <div class="panel-header"><div><p class="eyebrow">{{ auditReviewMode ? t('订单审核') : t('订单详情') }}</p><h2 class="modal-title">{{ auditOrder.orderNo }}</h2></div><button class="close-button" type="button" :aria-label="t('关闭')" :disabled="auditSubmitting" @click="closeAuditOrder">×</button></div>
       <p v-if="pendingActions.has('order-audit-load')" class="muted" role="status">{{ t('正在加载订单详情…') }}</p>
       <template v-else>
-        <div class="detail-status"><span class="status-badge">{{ auditOrder.auditStatus === 'pending' ? t('待审核') : auditOrder.auditStatus === 'approved' ? t('已通过') : t('未通过') }}</span><span :class="['status-badge', 'payment-status-badge', statusClass(auditOrder.paymentStatus)]">{{ sellerStatusLabel(auditOrder.paymentStatus) }}</span></div>
+        <div class="detail-status"><span class="status-badge">{{ auditOrder.auditStatus === 'pending' ? t('待审核') : auditOrder.auditStatus === 'approved' ? t('已通过') : t('未通过') }}</span><span :class="['status-badge', 'payment-status-badge', statusClass(auditOrder.paymentStatus)]">{{ auditOrder.creditAuditPending ? t('待人工审核') : sellerStatusLabel(auditOrder.paymentStatus) }}</span></div>
         <div class="detail-items"><div><span>{{ t('用户 email') }}</span><strong class="order-email-copy-value">{{ auditOrder.customer?.email || '—' }}<button v-if="auditOrder.customer?.email" class="order-item-copy-button" type="button" :aria-label="t('复制用户 email')" :title="t('复制用户 email')" @click="copyCustomerValue(auditOrder.customer.email, '复制成功')"><svg aria-hidden="true" viewBox="0 0 20 20"><rect x="7" y="7" width="10" height="11" rx="1.5"></rect><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-7A1.5 1.5 0 0 0 3 5.5v8A1.5 1.5 0 0 0 4.5 15H7"></path></svg></button></strong></div><div><span>{{ t('客户 / 收货人') }}</span><strong>{{ auditOrder.customer?.name || auditOrder.customer?.email || '—' }} / {{ auditOrder.recipientName || auditOrder.address?.name || '—' }}</strong></div><div><span>{{ t('联系电话') }}</span><strong>{{ auditOrder.address?.phone || '—' }}</strong></div><div><span>{{ t('收货地址') }}</span><strong>{{ [auditOrder.address?.street, auditOrder.address?.apt, auditOrder.address?.city, auditOrder.address?.region, auditOrder.address?.postalCode].filter(Boolean).join(', ') || '—' }}</strong></div><div><span>{{ t('交易号') }}</span><strong>{{ auditOrder.pendingPaymentSubmission?.transactionNo || auditOrder.paymentSubmission?.transactionNo || auditOrder.paymentReceipt?.transactionNo || '—' }}</strong></div><div v-if="auditOrder.paymentStatus === 'pending_verification' && auditOrder.pendingPaymentSubmission?.declaredAmount != null"><span>{{ t('申报支付金额') }}</span><strong>{{ money(auditOrder.pendingPaymentSubmission.declaredAmount) }}</strong></div><div><span>{{ t('买家备注') }}</span><strong>{{ auditOrder.buyerNote || '—' }}</strong></div></div>
         <div class="detail-items"><div v-for="(item, index) in auditOrder.items" :key="item.productId || index"><span>{{ item.name }} × {{ item.quantity }}</span><strong>{{ money(item.lineTotal) }}</strong></div></div>
-        <div class="summary-lines"><div><span>{{ t('商品数') }}</span><strong>{{ orderItemQuantity(auditOrder) }}</strong></div><div><span>{{ t('商品金额') }}</span><strong>{{ money(auditOrder.subtotal) }}</strong></div><div><span>{{ t('运费') }}</span><strong>{{ money(auditOrder.shippingFee) }}</strong></div><div><span>{{ t('优惠额') }}</span><strong>−{{ money(auditOrder.discountAmount || 0) }}</strong></div><div class="summary-total"><span>{{ t('应付') }}</span><strong>{{ money(auditOrder.total) }}</strong></div></div>
+        <p v-if="auditOrder.creditAuditPending" class="muted" role="status">{{ t('抵扣金已全额抵扣现金应付，但订单仍需人工审核通过后才能进入履约。') }}</p>
+        <div class="summary-lines"><div><span>{{ t('商品数') }}</span><strong>{{ orderItemQuantity(auditOrder) }}</strong></div><div><span>{{ t('商品金额') }}</span><strong>{{ money(auditOrder.subtotal) }}</strong></div><div><span>{{ t('运费') }}</span><strong>{{ money(auditOrder.shippingFee) }}</strong></div><div><span>{{ t('优惠额') }}</span><strong>−{{ money(auditOrder.discountAmount || 0) }}</strong></div><div v-if="Number(auditOrder.creditAmount) > 0"><span>{{ t('抵扣金') }}</span><strong>−{{ money(auditOrder.creditAmount) }}</strong></div><div class="summary-total"><span>{{ t(Number(auditOrder.creditAmount) > 0 ? '现金应付' : '应付') }}</span><strong>{{ money(auditOrder.total) }}</strong></div></div>
         <div v-if="auditOrder.auditStatus !== 'pending'" class="detail-items"><div><span>{{ t('审核人 / 时间') }}</span><strong>{{ auditOrder.auditedByName || '—' }} / {{ formatDateTime(auditOrder.auditedAt) }}</strong></div><div><span>{{ t('审核备注') }}</span><strong>{{ auditOrder.auditRemark || '—' }}</strong></div></div>
         <p v-if="auditReviewMode && auditOrder.auditStatus === 'pending'" class="muted">{{ t('审核不通过会取消订单并恢复库存；已有付款申报状态会保留。') }}</p>
         <label v-if="auditReviewMode && auditOrder.auditStatus === 'pending'" class="form-group">{{ t('审核备注（选填）') }}<textarea v-model="auditRemark" maxlength="1000" :disabled="auditSubmitting" :placeholder="t('填写审核说明')"></textarea><small>{{ auditRemark.length }}/1000</small></label>
@@ -3806,7 +4093,7 @@ watch(adminSearch, () => {
     </AppModal>
     <AppModal v-if="paymentConfirmOpen && paymentConfirmOrder" :label="t('登记收款 ') + paymentConfirmOrder.orderNo" content-class="seller-modal order-action-modal" @close="!paymentConfirmSubmitting && (paymentConfirmOpen = false)">
       <div class="panel-header"><div><p class="eyebrow">{{ t('订单收款核验') }}</p><h2 class="modal-title">{{ t('登记收款 ·') }} {{ paymentConfirmOrder.orderNo }}</h2></div><button class="close-button" type="button" :aria-label="t('关闭')" :disabled="paymentConfirmSubmitting" @click="paymentConfirmOpen = false">×</button></div>
-      <div class="summary-lines"><div><span>{{ t('当前订单应付') }}</span><strong>{{ money(paymentConfirmOrder.total) }}</strong></div><div><span>{{ t('累计已付') }}</span><strong>{{ money(paymentConfirmOrder.paidAmount) }}</strong></div><div><span>{{ t('剩余待付') }}</span><strong>{{ money(paymentConfirmOrder.remainingAmount) }}</strong></div></div>
+      <div class="summary-lines"><div v-if="Number(paymentConfirmOrder.creditAmount) > 0"><span>{{ t('抵扣金') }}</span><strong>−{{ money(paymentConfirmOrder.creditAmount) }}</strong></div><div><span>{{ t('当前订单应付') }}</span><strong>{{ money(paymentConfirmOrder.total) }}</strong></div><div><span>{{ t('累计已付') }}</span><strong>{{ money(paymentConfirmOrder.paidAmount) }}</strong></div><div><span>{{ t('剩余待付') }}</span><strong>{{ money(paymentConfirmOrder.remainingAmount) }}</strong></div></div>
       <div v-if="paymentConfirmOrder.pendingPaymentSubmission" class="summary-lines">
         <div><span>{{ t('申报金额') }}</span><strong>{{ money(paymentConfirmOrder.pendingPaymentSubmission.declaredAmount) }}</strong></div>
         <div><span>{{ t('申报渠道') }}</span><strong>{{ paymentConfirmOrder.pendingPaymentSubmission.channelSnapshot.name || '—' }}</strong></div>

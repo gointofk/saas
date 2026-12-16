@@ -98,7 +98,7 @@ public class JdbcExportRepository implements ExportRepository {
 
     private List<Map<String, Object>> orderRows(long merchantId, List<Long> ids) {
         String sql = "SELECT o.id,o.order_no,o.created_at,o.customer_name_snapshot,o.customer_email_snapshot,o.subtotal,"
-                + "o.shipping_fee,o.discount_amount,o.total_amount,o.payment_status,o.order_status,o.buyer_note,COALESCE((SELECT SUM(pr.received_amount) FROM payment_receipt pr WHERE pr.order_id=o.id),0) paid_amount "
+                + "o.shipping_fee,o.discount_amount,o.credit_amount,o.total_amount,o.payment_status,o.order_status,o.buyer_note,COALESCE((SELECT SUM(pr.received_amount) FROM payment_receipt pr WHERE pr.order_id=o.id),0) paid_amount "
                 + "FROM sales_order o WHERE o.merchant_id=:merchantId AND o.id IN (:ids) ORDER BY o.created_at DESC,o.id DESC";
         var rows = jdbc.query(sql, new MapSqlParameterSource("ids", ids).addValue("merchantId", merchantId), (rs, row) -> {
             Map<String, Object> value = new LinkedHashMap<>();
@@ -110,6 +110,7 @@ public class JdbcExportRepository implements ExportRepository {
             value.put("subtotal", rs.getBigDecimal("subtotal"));
             value.put("shippingFee", rs.getBigDecimal("shipping_fee"));
             value.put("discountAmount", rs.getBigDecimal("discount_amount"));
+            value.put("creditAmount", rs.getBigDecimal("credit_amount"));
             value.put("totalAmount", rs.getBigDecimal("total_amount"));
             value.put("paidAmount", rs.getBigDecimal("paid_amount"));
             value.put("remainingAmount", "cancelled".equals(rs.getString("order_status")) ? BigDecimal.ZERO : rs.getBigDecimal("total_amount").subtract(rs.getBigDecimal("paid_amount")));

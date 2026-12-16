@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { reactive } from 'vue'
 import { quantityUnitPrice, type QuantityPriceBand } from '../lib/quantity-pricing'
-import type { CustomerCategory, CustomerCoa, CustomerProduct } from '../types/customer'
+import type { CustomerCategory, CustomerCoa, CustomerProduct, ReferralRewardSummary } from '../types/customer'
 import WarehouseContacts from './WarehouseContacts.vue'
+import CustomerReferralPromo from './CustomerReferralPromo.vue'
 
 const props = defineProps<{
   categories: CustomerCategory[]
@@ -14,6 +15,9 @@ const props = defineProps<{
   visibleProducts: CustomerProduct[]
   t: (text: string) => string
   money: (value: unknown) => string
+  referralRewardEnabled?: boolean
+  referralRewardAmount?: number | string
+  referralRewardSummary?: ReferralRewardSummary | null
 }>()
 
 const quantityDrafts = reactive<Record<number, number | ''>>({})
@@ -22,6 +26,7 @@ const emit = defineEmits<{
   'update:activeCategory': [categoryId: number | null]
   'update:productSearch': [search: string]
   'update-cart-quantity': [product: CustomerProduct, quantity: number]
+  navigate: [page: string]
 }>()
 
 function productCoas(product: CustomerProduct): CustomerCoa[] {
@@ -96,6 +101,8 @@ function subtotal(product: CustomerProduct): number | null {
 
 <template>
   <main class="catalog-section">
+    <div class="catalog-layout">
+    <div :class="['catalog-main', { 'has-referral': referralRewardEnabled }]">
     <section class="catalog-promise" :aria-label="t('Catalog information')">
       <div class="catalog-promise-copy">
         <p class="catalog-promise-eyebrow">
@@ -153,6 +160,14 @@ function subtotal(product: CustomerProduct): number | null {
         <span class="biotech-visual-scan"></span>
       </div>
     </section>
+    <CustomerReferralPromo
+      v-if="referralRewardEnabled"
+      :summary="referralRewardSummary || null"
+      :reward-amount="referralRewardAmount ?? 10"
+      :t="t"
+      :money="money"
+      @navigate="emit('navigate', $event)"
+    />
     <WarehouseContacts class="catalog-warehouse-contacts" :t="t" />
     <section class="catalog-frame">
       <div class="catalog-filter-row">
@@ -245,10 +260,15 @@ function subtotal(product: CustomerProduct): number | null {
         <div v-if="!visibleProducts.length" class="catalog-empty"><p>{{ t('No products match your search. Try another name or category.') }}</p></div>
       </div>
     </section>
+    </div>
+    </div>
   </main>
 </template>
 
 <style scoped>
+.catalog-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 26px; align-items: start; }
+.catalog-main { min-width: 0; }
+.catalog-main.has-referral .catalog-promise { margin-bottom: 20px; }
 .catalog-promise-visual-frame { display: contents; }
 .catalog-warehouse-contacts { margin: 22px 0; }
 .product-quantity-prices { border-top: 1px solid var(--color-line); margin-top: 14px; padding-top: 10px; font-size: 13px; font-variant-numeric: tabular-nums; }
@@ -257,6 +277,9 @@ function subtotal(product: CustomerProduct): number | null {
 .product-quantity-prices div.active { background: var(--color-soft); color: var(--color-primary); }
 .product-quantity-prices strong { color: var(--color-primary); white-space: nowrap; }
 .product-quantity-prices small { font-weight: normal; }
+@media (max-width: 760px) {
+  .catalog-main.has-referral .catalog-promise { margin-bottom: 16px; }
+}
 .product-purchase { margin-top: auto; padding-top: 16px; border-top: 1px solid var(--color-line); }
 .product-current-price { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 14px; font-variant-numeric: tabular-nums; }
 .product-current-price span { color: var(--color-muted); font-size: 12px; }

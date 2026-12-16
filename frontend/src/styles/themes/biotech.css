@@ -247,6 +247,7 @@
 [data-storefront-theme="biotech"] .demo-customer-shell .language-picker select {
   min-height: 32px;
   padding: 0 17px 0 0;
+  background: transparent;
   color: var(--color-ink);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 10px;
@@ -849,6 +850,7 @@
 
 [data-storefront-theme="biotech"] .demo-customer-shell .product-quantity-stepper input {
   border-color: var(--color-line);
+  background: transparent;
   color: var(--color-ink);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
 }
@@ -1001,6 +1003,12 @@
 }
 
 [data-storefront-theme="biotech"] .demo-customer-shell .about-primary:hover {
+  color: #10240b;
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .about-secondary:hover {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
   color: #10240b;
 }
 
@@ -1322,6 +1330,7 @@
 [data-storefront-theme="biotech"] .demo-customer-shell .address-form-modal select,
 [data-storefront-theme="biotech"] .demo-customer-shell .address-form-modal textarea,
 [data-storefront-theme="biotech"] .demo-customer-shell .order-edit-note textarea,
+[data-storefront-theme="biotech"] .demo-customer-shell .order-note-panel textarea,
 [data-storefront-theme="biotech"] .demo-customer-shell .qty-input,
 [data-storefront-theme="biotech"] .demo-customer-shell .form-group input,
 [data-storefront-theme="biotech"] .demo-customer-shell .form-group select,
@@ -1335,6 +1344,39 @@
 [data-storefront-theme="biotech"] .demo-customer-shell .account-page .form-group input:disabled {
   background: rgba(143, 184, 183, .08);
   color: var(--color-muted);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell:where(:not(.invite-standalone-shell)) input:where(:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"])),
+[data-storefront-theme="biotech"] .demo-customer-shell:where(:not(.invite-standalone-shell)) select,
+[data-storefront-theme="biotech"] .demo-customer-shell:where(:not(.invite-standalone-shell)) textarea {
+  border-color: var(--color-line-strong);
+  background-color: rgba(3, 22, 31, .9);
+  color: var(--color-ink);
+  caret-color: var(--color-primary);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell:where(:not(.invite-standalone-shell)) input:where(:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="range"])):disabled,
+[data-storefront-theme="biotech"] .demo-customer-shell:where(:not(.invite-standalone-shell)) select:disabled,
+[data-storefront-theme="biotech"] .demo-customer-shell:where(:not(.invite-standalone-shell)) textarea:disabled {
+  background-color: rgba(143, 184, 183, .08);
+  color: var(--color-muted);
+  opacity: 1;
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell:where(:not(.invite-standalone-shell)) input::placeholder,
+[data-storefront-theme="biotech"] .demo-customer-shell:where(:not(.invite-standalone-shell)) textarea::placeholder {
+  color: #6d908e;
+  opacity: 1;
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell:where(:not(.invite-standalone-shell)) input[type="checkbox"],
+[data-storefront-theme="biotech"] .demo-customer-shell:where(:not(.invite-standalone-shell)) input[type="radio"] {
+  accent-color: var(--color-primary);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell:where(:not(.invite-standalone-shell)) select option {
+  background: #082633;
+  color: var(--color-ink);
 }
 
 [data-storefront-theme="biotech"] .demo-customer-shell .address-book-heading .addr-add-btn {
@@ -1481,45 +1523,335 @@
   color: var(--color-ink);
 }
 
-[data-storefront-theme="biotech"] .demo-customer-shell .step-indicator {
-  margin-bottom: 30px;
-}
-
-[data-storefront-theme="biotech"] .demo-customer-shell .step-item {
-  color: var(--color-muted);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 9px;
-  letter-spacing: .04em;
-  text-transform: uppercase;
-}
-
-[data-storefront-theme="biotech"] .demo-customer-shell .step-num {
-  border-color: var(--color-line-strong);
-  border-radius: 3px;
-  background: rgba(4, 23, 33, .9);
+[data-storefront-theme="biotech"] .demo-customer-shell .crypto-payment-flow-icon,
+[data-storefront-theme="biotech"] .demo-customer-shell .crypto-payment-balance {
+  border: 1px solid var(--color-line);
+  border-radius: 4px;
+  background: rgba(99, 242, 208, .045);
   color: var(--color-muted);
 }
 
-[data-storefront-theme="biotech"] .demo-customer-shell .step-item.active,
-[data-storefront-theme="biotech"] .demo-customer-shell .step-item.complete {
+[data-storefront-theme="biotech"] .demo-customer-shell .crypto-payment-flow-icon {
   color: var(--color-primary);
 }
 
-[data-storefront-theme="biotech"] .demo-customer-shell .step-item.active .step-num,
-[data-storefront-theme="biotech"] .demo-customer-shell .step-item.complete .step-num {
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-amount-field label,
+[data-storefront-theme="biotech"] .demo-customer-shell .receiving-address-label,
+[data-storefront-theme="biotech"] .demo-customer-shell .transaction-field {
+  color: #c6e5df;
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-amount-field input,
+[data-storefront-theme="biotech"] .demo-customer-shell .transaction-field > input,
+[data-storefront-theme="biotech"] .demo-customer-shell .order-edit-line-table .order-line-table-row input {
+  border-color: var(--color-line-strong);
+  border-radius: 4px;
+  background: rgba(3, 22, 31, .9);
+  color: var(--color-ink);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-amount-field input:focus,
+[data-storefront-theme="biotech"] .demo-customer-shell .transaction-field > input:focus,
+[data-storefront-theme="biotech"] .demo-customer-shell .order-edit-line-table .order-line-table-row input:focus {
   border-color: var(--color-primary);
+  background: rgba(6, 32, 43, .97);
+  box-shadow: 0 0 0 3px rgba(99, 242, 208, .1), 0 0 24px rgba(99, 242, 208, .07);
+  outline: 0;
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-amount-field input:disabled,
+[data-storefront-theme="biotech"] .demo-customer-shell .transaction-field > input:disabled,
+[data-storefront-theme="biotech"] .demo-customer-shell .order-edit-line-table .order-line-table-row input:disabled {
+  background: rgba(143, 184, 183, .08);
+  color: var(--color-muted);
+  opacity: 1;
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-amount-field small {
+  color: var(--color-danger);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-amount-heading button:hover:not(:disabled) {
+  color: var(--color-accent);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .receiving-address-block > .receiving-address-value {
+  border-color: var(--color-line-strong);
+  border-radius: 4px;
+  background: rgba(3, 22, 31, .9);
+  color: #c6e5df;
+  line-height: 1.55;
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .selected-channel-fee {
+  color: var(--color-warning);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .selected-channel-fee strong {
+  color: var(--color-accent-strong);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-qr-placeholder {
+  border-color: var(--color-line);
+  border-radius: 4px;
+  background:
+    linear-gradient(rgba(99, 242, 208, .035) 1px, transparent 1px) 0 0 / 18px 18px,
+    linear-gradient(90deg, rgba(99, 242, 208, .035) 1px, transparent 1px) 0 0 / 18px 18px,
+    rgba(3, 22, 31, .72);
+  color: #93b8b7;
+  line-height: 1.55;
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-qr-button {
+  border-color: var(--color-line-strong);
+  border-radius: 4px;
+  background: rgba(3, 22, 31, .86);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-qr-button img,
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-qr-preview img {
+  padding: 8px;
+  border-radius: 2px;
+  background: #f7fffc;
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-qr-button:hover {
+  border-color: var(--color-primary);
+  box-shadow: 0 0 22px rgba(99, 242, 208, .16);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-method-option {
+  border-color: var(--color-line);
+  border-radius: 4px;
+  background: rgba(4, 23, 33, .72);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-method-option.selected {
+  border-color: var(--color-primary);
+  background: var(--color-soft);
+  box-shadow: 0 0 0 1px var(--color-primary), 0 0 18px rgba(99, 242, 208, .08);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-method-option-icon {
+  border: 1px solid var(--color-line);
+  border-radius: 4px;
+  background: rgba(99, 242, 208, .04);
+  color: var(--color-muted);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-method-option.selected .payment-method-option-icon {
+  border-color: var(--color-line-strong);
+  background: rgba(99, 242, 208, .1);
+  color: var(--color-primary);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-method-option-copy strong {
+  color: var(--color-ink);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-method-option-copy small {
+  color: var(--color-muted);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-method-requested-tag {
+  color: var(--color-primary);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-link-request-card {
+  border-color: var(--color-line);
+  border-radius: 4px;
+  background: rgba(99, 242, 208, .035);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-link-request-card.requested {
+  border-color: rgba(119, 242, 167, .26);
+  background: var(--color-success-soft);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-link-request-card button {
+  border-color: var(--color-primary);
+  border-radius: 4px;
   background: var(--color-primary);
   color: #05231f;
-  box-shadow: 0 0 16px rgba(99, 242, 208, .15);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-link-request-card button:hover:not(:disabled) {
+  border-color: var(--color-accent);
+  background: var(--color-accent);
+  color: #10240b;
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-link-request-badge {
+  border-color: var(--color-line);
+  background: var(--color-soft);
+  color: var(--color-primary);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-submitted-state {
+  border-color: rgba(119, 242, 167, .28);
+  border-radius: 4px;
+  background: var(--color-success-soft);
+  color: var(--color-ink);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .payment-submitted-state.credit-audit-pending {
+  border-color: rgba(255, 216, 119, .32);
+  background: var(--color-warning-soft);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .address-option {
+  border-color: var(--color-line);
+  border-radius: 4px;
+  background: rgba(4, 23, 33, .72);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .address-option.selected {
+  border-color: var(--color-primary);
+  background: var(--color-soft);
+  box-shadow: 0 0 0 1px var(--color-primary);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .address-option-body {
+  color: var(--color-muted);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .address-option-body strong {
+  color: var(--color-ink);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .address-default-tag {
+  color: var(--color-primary);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .add-address-modal-btn:hover,
+[data-storefront-theme="biotech"] .demo-customer-shell .cancel-address-modal-btn:hover {
+  border-color: var(--color-primary);
+  background: var(--color-soft);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .reward-checkout-panel {
+  border-color: var(--color-line);
+  border-radius: 4px;
+  background: rgba(99, 242, 208, .035);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .reward-checkout-toggle strong {
+  color: var(--color-ink);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .reward-checkout-toggle small {
+  color: var(--color-muted);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .reward-checkout-preview {
+  color: var(--color-primary);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .reward-checkout-notice {
+  color: var(--color-warning);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .step-indicator {
+  position: relative;
+  width: min(860px, 100%);
+  align-items: start;
+  margin-bottom: 30px;
+  padding: 15px 20px 13px;
+  border: 1px solid rgba(99, 242, 208, .2);
+  border-radius: 7px;
+  background:
+    linear-gradient(90deg, rgba(99, 242, 208, .055), transparent 38%, rgba(183, 255, 106, .035)),
+    rgba(5, 25, 35, .76);
+  box-shadow: 0 18px 46px rgba(0, 10, 18, .22), inset 0 1px 0 rgba(99, 242, 208, .05);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .step-item {
+  gap: 8px;
+  padding: 0;
+  color: #7fa3a1;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .step-item:disabled {
+  cursor: default;
+  opacity: 1;
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .step-num {
+  width: 36px;
+  height: 36px;
+  border-color: var(--color-line-strong);
+  border-radius: 5px;
+  background: rgba(3, 20, 29, .92);
+  color: #8fb2b0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  transition: border-color .18s ease, background .18s ease, color .18s ease, box-shadow .18s ease, transform .18s ease;
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .step-label {
+  max-width: 100%;
+  line-height: 1.2;
+  text-align: center;
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .step-item.active {
+  color: var(--color-accent-strong);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .step-item.active .step-num {
+  border: 2px solid var(--color-accent);
+  background: rgba(6, 31, 41, .98);
+  color: var(--color-accent-strong);
+  font-size: 14px;
+  font-weight: 800;
+  box-shadow: 0 0 0 4px rgba(183, 255, 106, .1), 0 0 22px rgba(183, 255, 106, .22);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .step-item.complete {
+  color: #dff9f2;
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .step-item.complete .step-num {
+  border-color: var(--color-accent);
+  background: linear-gradient(135deg, var(--color-primary) 0%, var(--color-accent) 100%);
+  color: #04201c;
+  box-shadow: 0 0 0 3px rgba(183, 255, 106, .12), 0 0 22px rgba(99, 242, 208, .38);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .step-item.complete .step-check {
+  width: 19px;
+  height: 19px;
+  stroke-width: 2.8;
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .step-item.complete:not(:disabled):hover .step-num {
+  border-color: var(--color-primary-strong);
+  box-shadow: 0 0 0 4px rgba(183, 255, 106, .16), 0 0 26px rgba(183, 255, 106, .44);
+  transform: translateY(-1px);
 }
 
 [data-storefront-theme="biotech"] .demo-customer-shell .step-line,
 [data-storefront-theme="biotech"] .demo-customer-shell .step-line.complete {
-  background: var(--color-line);
+  align-self: start;
+  height: 2px;
+  margin-top: 17px;
+  border-radius: 999px;
+  background: rgba(104, 235, 209, .18);
 }
 
 [data-storefront-theme="biotech"] .demo-customer-shell .step-line.complete {
   background: linear-gradient(90deg, var(--color-primary), var(--color-accent));
+  box-shadow: 0 0 12px rgba(99, 242, 208, .48);
 }
 
 [data-storefront-theme="biotech"] .demo-customer-shell .history-page .stats-card {
@@ -1574,9 +1906,30 @@
   background: rgba(99, 242, 208, .025);
 }
 
+[data-storefront-theme="biotech"] .demo-customer-shell .history-page .order-card-main {
+  background: rgba(99, 242, 208, .025);
+}
+
 [data-storefront-theme="biotech"] .demo-customer-shell .history-page .order-card-foot {
   border-top-color: var(--color-line);
   background: rgba(4, 22, 31, .68);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .history-page .copy-order-button {
+  border-color: var(--color-line);
+  background: rgba(4, 22, 31, .68);
+  color: var(--color-primary);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .history-page .copy-order-button:hover {
+  border-color: var(--color-primary);
+  background: var(--color-soft);
+  color: var(--color-accent);
+}
+
+[data-storefront-theme="biotech"] .demo-customer-shell .history-page .order-item-count,
+[data-storefront-theme="biotech"] .demo-customer-shell .history-page .history-parcel-summary {
+  color: var(--color-muted);
 }
 
 [data-storefront-theme="biotech"] .demo-customer-shell .history-page .order-id,
@@ -1840,6 +2193,12 @@
   color: var(--color-primary);
 }
 
+[data-storefront-theme="biotech"] .demo-customer-shell .order-edit-change-address {
+  border-color: var(--color-line-strong);
+  border-radius: 4px;
+  background: rgba(99, 242, 208, .025);
+}
+
 [data-storefront-theme="biotech"] .demo-customer-shell .cart-stock,
 [data-storefront-theme="biotech"] .demo-customer-shell .cart-item-main small,
 [data-storefront-theme="biotech"] .demo-customer-shell .history-page .order-head small,
@@ -1871,7 +2230,8 @@
   color: var(--color-primary-strong) !important;
 }
 
-[data-storefront-theme="biotech"] .demo-customer-shell .order-edit-note textarea::placeholder {
+[data-storefront-theme="biotech"] .demo-customer-shell .order-edit-note textarea::placeholder,
+[data-storefront-theme="biotech"] .demo-customer-shell .order-note-panel textarea::placeholder {
   color: #6d908e;
 }
 
@@ -3571,6 +3931,36 @@
 }
 
 @media (max-width: 480px) {
+  [data-storefront-theme="biotech"] .demo-customer-shell .step-indicator {
+    padding: 12px 6px 11px;
+  }
+
+  [data-storefront-theme="biotech"] .demo-customer-shell .step-item {
+    gap: 6px;
+    font-size: 8px;
+    letter-spacing: .03em;
+  }
+
+  [data-storefront-theme="biotech"] .demo-customer-shell .step-num {
+    width: 34px;
+    height: 34px;
+    font-size: 12px;
+  }
+
+  [data-storefront-theme="biotech"] .demo-customer-shell .step-item.active .step-num {
+    font-size: 13px;
+  }
+
+  [data-storefront-theme="biotech"] .demo-customer-shell .step-item.complete .step-check {
+    width: 17px;
+    height: 17px;
+  }
+
+  [data-storefront-theme="biotech"] .demo-customer-shell .step-line,
+  [data-storefront-theme="biotech"] .demo-customer-shell .step-line.complete {
+    margin-top: 16px;
+  }
+
   [data-storefront-theme="biotech"] .demo-customer-shell .catalog-promise {
     grid-template-columns: minmax(0, 1fr);
     padding: 24px 21px;

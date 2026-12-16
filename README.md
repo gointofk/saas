@@ -12,7 +12,7 @@ DailyActivity is a research-supply commerce workspace with three authenticated s
 
 全新空库只执行 [完整初始化 SQL](doc/init_mysql56.sql)。如需在初始化时创建首个平台管理员，在同一 MySQL 会话先设置账号、姓名和 Argon2id 摘要变量；不设置时不会创建默认账号。通过通用域名 `/platform/` 登录平台，可查看经营总览、订单、买家、待处理队列、商户分析和审计，并开通商户及首个管理员；商家使用 `/admin/`，买家通过商户唯一域名访问 `/`。平台配置商户名称、logo 地址、CSS 主题、运费、佣金机制及客户可用付款方式；商户成员按自己的菜单权限维护本商户目录和收款渠道。DNS、HTTPS 及保留 Host 的反向代理配置见技术设计部署章节。
 
-初始化结构直接包含商户独立目录、阶梯价、订单优惠、审核、分阶段付款和多包履约。全新空库只需执行当前完整初始化 SQL。既有库如需补齐邮箱注册相关表和字段，由管理员核对后人工执行 [客户注册升级 SQL](doc/upgrade_customer_registration.sql)；如需补齐客户日请求统计字段，人工执行 [客户日请求统计升级 SQL](doc/upgrade_customer_request_count.sql)。应用和测试不自动初始化或升级数据库。测试在事务中创建最小业务数据，客户 HTTP 请求同时提供令牌和所属商户 Host。
+初始化结构直接包含商户独立目录、阶梯价、订单优惠、审核、分阶段付款和多包履约。全新空库只需执行当前完整初始化 SQL。既有库如需补齐邮箱注册相关表和字段，由管理员核对后人工执行 [客户注册升级 SQL](doc/upgrade_customer_registration.sql)；如需补齐客户日请求统计字段，人工执行 [客户日请求统计升级 SQL](doc/upgrade_customer_request_count.sql)；如需补齐客户最近访问 IP 字段，人工执行 [客户管理升级 SQL](doc/upgrade_customer_management.sql)。应用和测试不自动初始化或升级数据库。测试在事务中创建最小业务数据，客户 HTTP 请求同时提供令牌和所属商户 Host。
 
 卖家按 V1～V6 配置数量档，买家只看到自己适用的价格，详见 [数量阶梯价设计](doc/quantity_pricing_design.md)。付款请求显式提交本次金额及订单版本；包裹与付款记录通过各自接口维护，前后端和 SQL 使用同一版本发布。
 

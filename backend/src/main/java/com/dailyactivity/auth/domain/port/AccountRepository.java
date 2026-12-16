@@ -23,6 +23,8 @@ public interface AccountRepository {
 
     void touchLastLogin(String userType, long id, Instant now);
 
+    void touchCustomerLogin(long id, Instant now, String clientIp);
+
     boolean incrementAuthVersion(String userType, long id, long expectedVersion);
 
     boolean updateCustomerName(long id, String name, long actorId);

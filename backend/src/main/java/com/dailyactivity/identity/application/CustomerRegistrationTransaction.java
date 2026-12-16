@@ -6,6 +6,7 @@ import com.dailyactivity.config.RegistrationProperties;
 import com.dailyactivity.common.ApiException;
 import com.dailyactivity.merchant.domain.port.MerchantSecretProtector;
 import com.dailyactivity.merchant.domain.port.MerchantRepository;
+import com.dailyactivity.reward.application.ReferralRewardService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -17,21 +18,23 @@ import java.util.Locale;
 
 @Service
 public class CustomerRegistrationTransaction {
-    private static final BigDecimal DEFAULT_REFERRED_COMMISSION_RATE = new BigDecimal("7.00");
     private final CustomerRegistrationRepository challenges;
     private final CustomerRepository customers;
     private final MerchantRepository merchants;
     private final RegistrationProperties properties;
     private final MerchantSecretProtector secretCipher;
+    private final ReferralRewardService referralRewards;
 
     public CustomerRegistrationTransaction(CustomerRegistrationRepository challenges, CustomerRepository customers,
                                            MerchantRepository merchants, RegistrationProperties properties,
-                                           MerchantSecretProtector secretCipher) {
+                                           MerchantSecretProtector secretCipher,
+                                           ReferralRewardService referralRewards) {
         this.challenges = challenges;
         this.customers = customers;
         this.merchants = merchants;
         this.properties = properties;
         this.secretCipher = secretCipher;
+        this.referralRewards = referralRewards;
     }
 
     @Transactional
@@ -52,14 +55,18 @@ public class CustomerRegistrationTransaction {
         var merchant = merchants.lock(merchantId);
         if (!merchant.active()) throw ApiException.forbidden("This storefront is unavailable.");
         if (!merchant.registrationEnabled()) throw ApiException.forbidden("Customer registration is not available for this storefront.");
-        Long referrerId = resolveReferrer(merchantId, inviteCode, merchant.commissionEnabled());
-        BigDecimal commissionRate = referrerId == null ? null : DEFAULT_REFERRED_COMMISSION_RATE;
+        boolean referralEnabled = merchant.commissionEnabled() || merchant.referralRewardEnabled();
+        Long referrerId = resolveReferrer(merchantId, inviteCode, referralEnabled);
+        BigDecimal commissionRate = referrerId == null ? null : BigDecimal.ZERO;
         String passwordHash = com.dailyactivity.auth.infrastructure.PasswordHasher.hash(password);
         for (int attempt = 0; attempt < CustomerCodeGenerator.MAX_ALLOCATION_ATTEMPTS; attempt++) {
             String code = CustomerCodeGenerator.next();
             if (customers.codeExists(code)) continue;
             try {
-                customers.createSelfRegistered(merchantId, email, name, passwordHash, code, merchant.registrationDefaultTier(), referrerId, commissionRate, now);
+                long customerId = customers.createSelfRegistered(merchantId, email, name, passwordHash, code,
+                        merchant.registrationDefaultTier(), referrerId, commissionRate, now);
+                referralRewards.issueOnRegistration(merchantId, referrerId, customerId,
+                        merchant.referralRewardEnabled(), merchant.referralRewardAmount(), now);
                 challenges.consume(merchantId, email);
                 return Result.CREATED;
             } catch (ApiException e) {
@@ -73,9 +80,9 @@ public class CustomerRegistrationTransaction {
         throw ApiException.conflict("CUSTOMER_CODE_UNAVAILABLE", "Unable to allocate a customer code. Try again later.");
     }
 
-    private Long resolveReferrer(long merchantId, String input, boolean commissionEnabled) {
+    private Long resolveReferrer(long merchantId, String input, boolean referralFeaturesEnabled) {
         if (input == null || input.isBlank()) return null;
-        if (!commissionEnabled) {
+        if (!referralFeaturesEnabled) {
             throw ApiException.forbidden("COMMISSION_FEATURE_DISABLED", "Commission features are disabled for this merchant.");
         }
         String code = input.trim().toUpperCase(Locale.ROOT);

@@ -55,6 +55,8 @@ public class MerchantService {
         boolean registrationEnabled=Boolean.TRUE.equals(r.registrationEnabled());
         String registrationDefaultTier=normalizeRegistrationDefaultTier(r.registrationDefaultTier());
         boolean commissionEnabled=r.commissionEnabled()==null || r.commissionEnabled();
+        boolean referralRewardEnabled=Boolean.TRUE.equals(r.referralRewardEnabled());
+        BigDecimal referralRewardAmount=normalizeReferralRewardAmount(r.referralRewardAmount(),referralRewardEnabled,new BigDecimal("10.00"));
         boolean cryptoEnabled=r.cryptoEnabled()==null || r.cryptoEnabled();
         boolean onlinePaymentLinkEnabled=Boolean.TRUE.equals(r.onlinePaymentLinkEnabled());
         PreparedEmailSettings mail=prepareEmailSettings(r.mailSettings(),null,registrationEnabled);
@@ -70,13 +72,13 @@ public class MerchantService {
         String hash=PasswordHasher.hash(r.password());
         long id=merchants.create(r.code().toUpperCase(Locale.ROOT),r.name().trim(),r.shippingFees(),thresholds,
                 domain,r.logoUrl(),r.theme(),p.userId(),registrationEnabled,registrationDefaultTier,
-                commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled);
+                commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled,referralRewardEnabled,referralRewardAmount);
         if(whatsappNumber!=null) merchants.updateWhatsAppNumber(id,whatsappNumber,p.userId());
         if(telegramUrl!=null) merchants.updateTelegramUrl(id,telegramUrl,p.userId());
         if(mail!=null) emailSettings.save(id,mail.settings(),mail.encryptedPassword());
-        var permissions=List.of("order_audit","orders","commissions","bills","customers","products","certificates","categories","payment_channels","members");
+        var permissions=List.of("order_audit","orders","commissions","bills","credits","customers","products","certificates","categories","payment_channels","members");
         members.createMerchantAdministrator(id,new MemberRepository.MemberInput(r.adminAccount().trim().toLowerCase(Locale.ROOT),r.adminName().trim(),hash,permissions),p.actor());
-        merchants.audit(id,p.actor(),"merchant_created","Domain: "+domain+", theme="+r.theme()+", logo="+r.logoUrl()+", shippingFees="+r.shippingFees()+", freeShippingThresholds="+thresholds+", customerRegistrationEnabled="+registrationEnabled+", registrationDefaultTier="+registrationDefaultTier+", commissionEnabled="+commissionEnabled+", cryptoEnabled="+cryptoEnabled+", onlinePaymentLinkEnabled="+onlinePaymentLinkEnabled+", whatsappConfigured="+(whatsappNumber!=null)+", telegramConfigured="+(telegramUrl!=null)+", emailSettingsUpdated="+(mail!=null));
+        merchants.audit(id,p.actor(),"merchant_created","Domain: "+domain+", theme="+r.theme()+", logo="+r.logoUrl()+", shippingFees="+r.shippingFees()+", freeShippingThresholds="+thresholds+", customerRegistrationEnabled="+registrationEnabled+", registrationDefaultTier="+registrationDefaultTier+", commissionEnabled="+commissionEnabled+", referralRewardEnabled="+referralRewardEnabled+", referralRewardAmount="+referralRewardAmount+", cryptoEnabled="+cryptoEnabled+", onlinePaymentLinkEnabled="+onlinePaymentLinkEnabled+", whatsappConfigured="+(whatsappNumber!=null)+", telegramConfigured="+(telegramUrl!=null)+", emailSettingsUpdated="+(mail!=null));
         return view(merchants.find(id).orElseThrow());
     }
     @Transactional
@@ -92,6 +94,8 @@ public class MerchantService {
                 ? existing.freeShippingThresholds() : r.freeShippingThresholds();
         validate(r.name(),r.shippingFees(),thresholds);
         boolean commissionEnabled=r.commissionEnabled()==null?existing.commissionEnabled():r.commissionEnabled();
+        boolean referralRewardEnabled=r.referralRewardEnabled()==null?existing.referralRewardEnabled():r.referralRewardEnabled();
+        BigDecimal referralRewardAmount=normalizeReferralRewardAmount(r.referralRewardAmount(),referralRewardEnabled,existing.referralRewardAmount());
         boolean cryptoEnabled=r.cryptoEnabled()==null?existing.cryptoEnabled():r.cryptoEnabled();
         boolean onlinePaymentLinkEnabled=r.onlinePaymentLinkEnabled()==null?existing.onlinePaymentLinkEnabled():r.onlinePaymentLinkEnabled();
         if (existing.commissionEnabled() && !commissionEnabled) {
@@ -128,6 +132,8 @@ public class MerchantService {
             merchants.updateRegistrationDefaultTier(id,registrationDefaultTier,p.userId());
         if(commissionEnabled!=existing.commissionEnabled() || r.commissionEnabled()!=null)
             merchants.updateCommissionEnabled(id,commissionEnabled,p.userId());
+        if(referralRewardEnabled!=existing.referralRewardEnabled() || r.referralRewardAmount()!=null)
+            merchants.updateReferralRewardConfig(id,referralRewardEnabled,referralRewardAmount,p.userId());
         if(cryptoEnabled!=existing.cryptoEnabled() || onlinePaymentLinkEnabled!=existing.onlinePaymentLinkEnabled()
                 || r.cryptoEnabled()!=null || r.onlinePaymentLinkEnabled()!=null)
             merchants.updatePaymentMethods(id,cryptoEnabled,onlinePaymentLinkEnabled,p.userId());
@@ -139,7 +145,7 @@ public class MerchantService {
             members.resetPassword(id,administrator.id(),passwordHash,p.actor());
             merchants.audit(id,p.actor(),"merchant_admin_password_reset","Administrator seller ID: "+administrator.id());
         }
-        merchants.audit(id,p.actor(),"merchant_updated","Before: "+existing+"; after: name="+r.name()+", active="+r.active()+", shippingFees="+r.shippingFees()+", freeShippingThresholds="+thresholds+", domain="+domain+", theme="+r.theme()+", logo="+r.logoUrl()+", customerRegistrationEnabled="+registrationEnabled+", registrationDefaultTier="+registrationDefaultTier+", commissionEnabled="+commissionEnabled+", cryptoEnabled="+cryptoEnabled+", onlinePaymentLinkEnabled="+onlinePaymentLinkEnabled+", whatsappConfigured="+(whatsappNumber!=null)+", telegramConfigured="+(telegramUrl!=null)+", emailSettingsUpdated="+(mail!=null));
+        merchants.audit(id,p.actor(),"merchant_updated","Before: "+existing+"; after: name="+r.name()+", active="+r.active()+", shippingFees="+r.shippingFees()+", freeShippingThresholds="+thresholds+", domain="+domain+", theme="+r.theme()+", logo="+r.logoUrl()+", customerRegistrationEnabled="+registrationEnabled+", registrationDefaultTier="+registrationDefaultTier+", commissionEnabled="+commissionEnabled+", referralRewardEnabled="+referralRewardEnabled+", referralRewardAmount="+referralRewardAmount+", cryptoEnabled="+cryptoEnabled+", onlinePaymentLinkEnabled="+onlinePaymentLinkEnabled+", whatsappConfigured="+(whatsappNumber!=null)+", telegramConfigured="+(telegramUrl!=null)+", emailSettingsUpdated="+(mail!=null));
         return view(merchants.find(id).orElseThrow());
     }
     private void checkVersion(MerchantRepository.Merchant m,Instant version) {
@@ -161,6 +167,15 @@ public class MerchantService {
         if (threshold.signum()<=0 || threshold.scale()>2 || threshold.compareTo(new BigDecimal("9999999999999999.99"))>0)
             throw ApiException.badRequest("INVALID_FREE_SHIPPING_THRESHOLD","Free shipping threshold must be greater than zero and have at most two decimals.");
     }
+    private BigDecimal normalizeReferralRewardAmount(BigDecimal value, boolean enabled, BigDecimal fallback) {
+        BigDecimal amount = value == null ? fallback : value;
+        if (amount == null) amount = new BigDecimal("10.00");
+        if (amount.signum() < 0 || amount.scale() > 2 || amount.compareTo(new BigDecimal("9999999999999999.99")) > 0)
+            throw ApiException.badRequest("INVALID_REFERRAL_REWARD_AMOUNT", "Referral reward amount must be a non-negative amount with at most two decimals.");
+        if (enabled && amount.signum() <= 0)
+            throw ApiException.badRequest("INVALID_REFERRAL_REWARD_AMOUNT", "Referral reward amount must be greater than zero when enabled.");
+        return amount.setScale(2, java.math.RoundingMode.UNNECESSARY);
+    }
     private String normalizeWhatsAppNumber(String value) {
         if(value==null||value.isBlank()) return null;
         String number=value.trim();
@@ -176,7 +191,7 @@ public class MerchantService {
         return normalized;
     }
     private MerchantView view(MerchantRepository.Merchant m) {
-        return new MerchantView(m.id(),m.code(),m.name(),m.active(),m.shippingFees(),m.freeShippingThresholds(),m.updatedAt(),m.domain(),m.logoUrl(),m.theme(),m.registrationEnabled(),m.registrationDefaultTier(),m.commissionEnabled(),m.cryptoEnabled(),m.onlinePaymentLinkEnabled(),m.whatsappNumber(),m.telegramUrl(),emailSettings.find(m.id()).map(this::emailView).orElse(null),members.initialAdministrator(m.id()).orElse(null));
+        return new MerchantView(m.id(),m.code(),m.name(),m.active(),m.shippingFees(),m.freeShippingThresholds(),m.updatedAt(),m.domain(),m.logoUrl(),m.theme(),m.registrationEnabled(),m.registrationDefaultTier(),m.commissionEnabled(),m.cryptoEnabled(),m.onlinePaymentLinkEnabled(),m.whatsappNumber(),m.telegramUrl(),emailSettings.find(m.id()).map(this::emailView).orElse(null),members.initialAdministrator(m.id()).orElse(null),m.referralRewardEnabled(),m.referralRewardAmount());
     }
     private MerchantEmailSettingsView emailView(MerchantEmailSettingsRepository.StoredSettings s) {
         return new MerchantEmailSettingsView(s.smtpHost(),s.smtpPort(),s.smtpUsername(),s.tlsMode(),s.senderEmail(),s.senderName(),s.configured());
@@ -226,56 +241,59 @@ public class MerchantService {
     private record PreparedEmailSettings(MerchantEmailSettingsRepository.Settings settings,String encryptedPassword) {}
     public record TestEmailRequest(String recipient) {}
     public record MerchantEmailSettingsView(String smtpHost,int smtpPort,String smtpUsername,String tlsMode,String senderEmail,String senderName,boolean passwordConfigured) {}
-    public record MerchantView(long id,String code,String name,boolean active,ShippingFees shippingFees,FreeShippingThresholds freeShippingThresholds,Instant updatedAt,String domain,String logoUrl,String theme,boolean registrationEnabled,String registrationDefaultTier,boolean commissionEnabled,boolean cryptoEnabled,boolean onlinePaymentLinkEnabled,String whatsappNumber,String telegramUrl,MerchantEmailSettingsView mailSettings,MemberRepository.InitialAdministrator administrator) {
+    public record MerchantView(long id,String code,String name,boolean active,ShippingFees shippingFees,FreeShippingThresholds freeShippingThresholds,Instant updatedAt,String domain,String logoUrl,String theme,boolean registrationEnabled,String registrationDefaultTier,boolean commissionEnabled,boolean cryptoEnabled,boolean onlinePaymentLinkEnabled,String whatsappNumber,String telegramUrl,MerchantEmailSettingsView mailSettings,MemberRepository.InitialAdministrator administrator,boolean referralRewardEnabled,BigDecimal referralRewardAmount) {
         public MerchantView(long id,String code,String name,boolean active,ShippingFees shippingFees,FreeShippingThresholds freeShippingThresholds,Instant updatedAt,String domain,String logoUrl,String theme,boolean registrationEnabled,String registrationDefaultTier,boolean commissionEnabled,boolean cryptoEnabled,boolean onlinePaymentLinkEnabled,String whatsappNumber,MerchantEmailSettingsView mailSettings,MemberRepository.InitialAdministrator administrator) {
-            this(id,code,name,active,shippingFees,freeShippingThresholds,updatedAt,domain,logoUrl,theme,registrationEnabled,registrationDefaultTier,commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled,whatsappNumber,null,mailSettings,administrator);
+            this(id,code,name,active,shippingFees,freeShippingThresholds,updatedAt,domain,logoUrl,theme,registrationEnabled,registrationDefaultTier,commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled,whatsappNumber,null,mailSettings,administrator,false,new BigDecimal("10.00"));
+        }
+        public MerchantView(long id,String code,String name,boolean active,ShippingFees shippingFees,FreeShippingThresholds freeShippingThresholds,Instant updatedAt,String domain,String logoUrl,String theme,boolean registrationEnabled,String registrationDefaultTier,boolean commissionEnabled,boolean cryptoEnabled,boolean onlinePaymentLinkEnabled,String whatsappNumber,String telegramUrl,MerchantEmailSettingsView mailSettings,MemberRepository.InitialAdministrator administrator) {
+            this(id,code,name,active,shippingFees,freeShippingThresholds,updatedAt,domain,logoUrl,theme,registrationEnabled,registrationDefaultTier,commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled,whatsappNumber,telegramUrl,mailSettings,administrator,false,new BigDecimal("10.00"));
         }
     }
     public record MailSettingsInput(String smtpHost,Integer smtpPort,String smtpUsername,String smtpPassword,String tlsMode,String senderEmail,String senderName) {}
-    public record Create(String code,String name,ShippingFees shippingFees,FreeShippingThresholds freeShippingThresholds,String adminAccount,String adminName,String password,String confirmation,String domain,String logoUrl,String theme,Boolean registrationEnabled,MailSettingsInput mailSettings,Boolean commissionEnabled,Boolean cryptoEnabled,Boolean onlinePaymentLinkEnabled,String registrationDefaultTier,String whatsappNumber,String telegramUrl) {
+    public record Create(String code,String name,ShippingFees shippingFees,FreeShippingThresholds freeShippingThresholds,String adminAccount,String adminName,String password,String confirmation,String domain,String logoUrl,String theme,Boolean registrationEnabled,MailSettingsInput mailSettings,Boolean commissionEnabled,Boolean cryptoEnabled,Boolean onlinePaymentLinkEnabled,String registrationDefaultTier,String whatsappNumber,String telegramUrl,Boolean referralRewardEnabled,BigDecimal referralRewardAmount) {
         public Create(String code,String name,ShippingFees shippingFees,FreeShippingThresholds freeShippingThresholds,String adminAccount,String adminName,String password,String confirmation,String domain,String logoUrl,String theme,Boolean registrationEnabled,MailSettingsInput mailSettings,Boolean commissionEnabled,Boolean cryptoEnabled,Boolean onlinePaymentLinkEnabled,String registrationDefaultTier,String whatsappNumber) {
-            this(code,name,shippingFees,freeShippingThresholds,adminAccount,adminName,password,confirmation,domain,logoUrl,theme,registrationEnabled,mailSettings,commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled,registrationDefaultTier,whatsappNumber,null);
+            this(code,name,shippingFees,freeShippingThresholds,adminAccount,adminName,password,confirmation,domain,logoUrl,theme,registrationEnabled,mailSettings,commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled,registrationDefaultTier,whatsappNumber,null,null,null);
         }
         public Create(String code,String name,ShippingFees shippingFees,FreeShippingThresholds freeShippingThresholds,String adminAccount,String adminName,String password,String confirmation,String domain,String logoUrl,String theme,Boolean registrationEnabled,MailSettingsInput mailSettings,Boolean commissionEnabled,Boolean cryptoEnabled,Boolean onlinePaymentLinkEnabled,String registrationDefaultTier) {
-            this(code,name,shippingFees,freeShippingThresholds,adminAccount,adminName,password,confirmation,domain,logoUrl,theme,registrationEnabled,mailSettings,commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled,registrationDefaultTier,null,null);
+            this(code,name,shippingFees,freeShippingThresholds,adminAccount,adminName,password,confirmation,domain,logoUrl,theme,registrationEnabled,mailSettings,commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled,registrationDefaultTier,null,null,null,null);
         }
         public Create(String code,String name,ShippingFees shippingFees,String adminAccount,String adminName,String password,String confirmation,String domain,String logoUrl,String theme,Boolean registrationEnabled,MailSettingsInput mailSettings,Boolean commissionEnabled,Boolean cryptoEnabled,Boolean onlinePaymentLinkEnabled,String registrationDefaultTier) {
-            this(code,name,shippingFees,null,adminAccount,adminName,password,confirmation,domain,logoUrl,theme,registrationEnabled,mailSettings,commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled,registrationDefaultTier,null,null);
+            this(code,name,shippingFees,null,adminAccount,adminName,password,confirmation,domain,logoUrl,theme,registrationEnabled,mailSettings,commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled,registrationDefaultTier,null,null,null,null);
         }
         public Create(String code,String name,ShippingFees shippingFees,String adminAccount,String adminName,String password,String confirmation,String domain,String logoUrl,String theme,Boolean registrationEnabled,MailSettingsInput mailSettings,Boolean commissionEnabled,Boolean cryptoEnabled,Boolean onlinePaymentLinkEnabled) {
-            this(code,name,shippingFees,null,adminAccount,adminName,password,confirmation,domain,logoUrl,theme,registrationEnabled,mailSettings,commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled,"V1",null,null);
+            this(code,name,shippingFees,null,adminAccount,adminName,password,confirmation,domain,logoUrl,theme,registrationEnabled,mailSettings,commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled,"V1",null,null,null,null);
         }
         public Create(String code,String name,ShippingFees shippingFees,String adminAccount,String adminName,String password,String confirmation,String domain,String logoUrl,String theme,Boolean registrationEnabled,MailSettingsInput mailSettings,Boolean commissionEnabled) {
-            this(code,name,shippingFees,null,adminAccount,adminName,password,confirmation,domain,logoUrl,theme,registrationEnabled,mailSettings,commissionEnabled,null,null,"V1",null,null);
+            this(code,name,shippingFees,null,adminAccount,adminName,password,confirmation,domain,logoUrl,theme,registrationEnabled,mailSettings,commissionEnabled,null,null,"V1",null,null,null,null);
         }
         public Create(String code,String name,ShippingFees shippingFees,String adminAccount,String adminName,String password,String confirmation,String domain,String logoUrl,String theme,Boolean registrationEnabled,MailSettingsInput mailSettings) {
-            this(code,name,shippingFees,null,adminAccount,adminName,password,confirmation,domain,logoUrl,theme,registrationEnabled,mailSettings,true,null,null,"V1",null,null);
+            this(code,name,shippingFees,null,adminAccount,adminName,password,confirmation,domain,logoUrl,theme,registrationEnabled,mailSettings,true,null,null,"V1",null,null,null,null);
         }
     }
-    public record Update(String name,boolean active,ShippingFees shippingFees,FreeShippingThresholds freeShippingThresholds,Instant expectedUpdatedAt,String domain,String logoUrl,String theme,Boolean registrationEnabled,MailSettingsInput mailSettings,String password,String confirmation,Boolean commissionEnabled,Boolean cryptoEnabled,Boolean onlinePaymentLinkEnabled,String registrationDefaultTier,String whatsappNumber,String telegramUrl) {
+    public record Update(String name,boolean active,ShippingFees shippingFees,FreeShippingThresholds freeShippingThresholds,Instant expectedUpdatedAt,String domain,String logoUrl,String theme,Boolean registrationEnabled,MailSettingsInput mailSettings,String password,String confirmation,Boolean commissionEnabled,Boolean cryptoEnabled,Boolean onlinePaymentLinkEnabled,String registrationDefaultTier,String whatsappNumber,String telegramUrl,Boolean referralRewardEnabled,BigDecimal referralRewardAmount) {
         public Update(String name,boolean active,ShippingFees shippingFees,FreeShippingThresholds freeShippingThresholds,Instant expectedUpdatedAt,String domain,String logoUrl,String theme,Boolean registrationEnabled,MailSettingsInput mailSettings,String password,String confirmation,Boolean commissionEnabled,Boolean cryptoEnabled,Boolean onlinePaymentLinkEnabled,String registrationDefaultTier,String whatsappNumber) {
-            this(name,active,shippingFees,freeShippingThresholds,expectedUpdatedAt,domain,logoUrl,theme,registrationEnabled,mailSettings,password,confirmation,commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled,registrationDefaultTier,whatsappNumber,null);
+            this(name,active,shippingFees,freeShippingThresholds,expectedUpdatedAt,domain,logoUrl,theme,registrationEnabled,mailSettings,password,confirmation,commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled,registrationDefaultTier,whatsappNumber,null,null,null);
         }
         public Update(String name,boolean active,ShippingFees shippingFees,FreeShippingThresholds freeShippingThresholds,Instant expectedUpdatedAt,String domain,String logoUrl,String theme,Boolean registrationEnabled,MailSettingsInput mailSettings,String password,String confirmation,Boolean commissionEnabled,Boolean cryptoEnabled,Boolean onlinePaymentLinkEnabled,String registrationDefaultTier) {
-            this(name,active,shippingFees,freeShippingThresholds,expectedUpdatedAt,domain,logoUrl,theme,registrationEnabled,mailSettings,password,confirmation,commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled,registrationDefaultTier,null,null);
+            this(name,active,shippingFees,freeShippingThresholds,expectedUpdatedAt,domain,logoUrl,theme,registrationEnabled,mailSettings,password,confirmation,commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled,registrationDefaultTier,null,null,null,null);
         }
         public Update(String name,boolean active,ShippingFees shippingFees,Instant expectedUpdatedAt,String domain,String logoUrl,String theme,Boolean registrationEnabled,MailSettingsInput mailSettings,String password,String confirmation,Boolean commissionEnabled,Boolean cryptoEnabled,Boolean onlinePaymentLinkEnabled,String registrationDefaultTier) {
-            this(name,active,shippingFees,null,expectedUpdatedAt,domain,logoUrl,theme,registrationEnabled,mailSettings,password,confirmation,commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled,registrationDefaultTier,null,null);
+            this(name,active,shippingFees,null,expectedUpdatedAt,domain,logoUrl,theme,registrationEnabled,mailSettings,password,confirmation,commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled,registrationDefaultTier,null,null,null,null);
         }
         public Update(String name,boolean active,ShippingFees shippingFees,Instant expectedUpdatedAt,String domain,String logoUrl,String theme,Boolean registrationEnabled,MailSettingsInput mailSettings,String password,String confirmation,Boolean commissionEnabled,Boolean cryptoEnabled,Boolean onlinePaymentLinkEnabled) {
-            this(name,active,shippingFees,null,expectedUpdatedAt,domain,logoUrl,theme,registrationEnabled,mailSettings,password,confirmation,commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled,null,null,null);
+            this(name,active,shippingFees,null,expectedUpdatedAt,domain,logoUrl,theme,registrationEnabled,mailSettings,password,confirmation,commissionEnabled,cryptoEnabled,onlinePaymentLinkEnabled,null,null,null,null,null);
         }
         public Update(String name,boolean active,ShippingFees shippingFees,Instant expectedUpdatedAt,String domain,String logoUrl,String theme,Boolean registrationEnabled,MailSettingsInput mailSettings,String password,String confirmation,Boolean commissionEnabled) {
-            this(name,active,shippingFees,null,expectedUpdatedAt,domain,logoUrl,theme,registrationEnabled,mailSettings,password,confirmation,commissionEnabled,null,null,null,null,null);
+            this(name,active,shippingFees,null,expectedUpdatedAt,domain,logoUrl,theme,registrationEnabled,mailSettings,password,confirmation,commissionEnabled,null,null,null,null,null,null,null);
         }
         public Update(String name,boolean active,ShippingFees shippingFees,Instant expectedUpdatedAt,String domain,String logoUrl,String theme,Boolean registrationEnabled,MailSettingsInput mailSettings) {
-            this(name,active,shippingFees,null,expectedUpdatedAt,domain,logoUrl,theme,registrationEnabled,mailSettings,null,null,null,null,null,null,null,null);
+            this(name,active,shippingFees,null,expectedUpdatedAt,domain,logoUrl,theme,registrationEnabled,mailSettings,null,null,null,null,null,null,null,null,null,null);
         }
         public Update(String name,boolean active,ShippingFees shippingFees,Instant expectedUpdatedAt,String domain,String logoUrl,String theme) {
-            this(name,active,shippingFees,null,expectedUpdatedAt,domain,logoUrl,theme,null,null,null,null,null,null,null,null,null,null);
+            this(name,active,shippingFees,null,expectedUpdatedAt,domain,logoUrl,theme,null,null,null,null,null,null,null,null,null,null,null,null);
         }
         public Update(String name,boolean active,ShippingFees shippingFees,Instant expectedUpdatedAt,String domain,String logoUrl,String theme,Boolean registrationEnabled,MailSettingsInput mailSettings,String password,String confirmation) {
-            this(name,active,shippingFees,null,expectedUpdatedAt,domain,logoUrl,theme,registrationEnabled,mailSettings,password,confirmation,null,null,null,null,null,null);
+            this(name,active,shippingFees,null,expectedUpdatedAt,domain,logoUrl,theme,registrationEnabled,mailSettings,password,confirmation,null,null,null,null,null,null,null,null);
         }
     }
 }

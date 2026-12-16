@@ -265,6 +265,10 @@
     background: #fff;
     box-shadow: 0 24px 72px rgba(0, 0, 0, .2);
   }
+  .modal-box.seller-modal.seller-customer-reward-modal {
+    width: min(1360px, calc(100vw - 40px));
+    max-width: 1360px;
+  }
 
   .audit-row-actions { display: flex; flex-wrap: wrap; gap: 8px; }
   .modal-box.seller-modal.order-audit-modal,
@@ -328,9 +332,23 @@
   .demo-seller-shell #panel-users .customer-filter-row .filter-group { display: flex; flex: 0 0 auto; align-items: center; gap: 9px; }
   .demo-seller-shell #panel-users .customer-filter-search { flex: 1 1 200px; min-width: 180px; }
   .demo-seller-shell #panel-users .customer-filter-search input { width: 100%; }
-  .demo-seller-shell #panel-users .customer-add-button { flex: 0 0 auto; margin-left: auto; }
+  .demo-seller-shell #panel-users .customer-list-actions { display: flex; flex: 0 0 auto; align-items: center; gap: 8px; margin-left: auto; }
+  .demo-seller-shell #panel-users .customer-add-button { flex: 0 0 auto; margin-left: 0; }
+  .demo-seller-shell #panel-users .customer-batch-cancel-button { flex: 0 0 auto; }
+  .demo-seller-shell #panel-users .customer-batch-delete-button { flex: 0 0 auto; color: #a73530; border-color: #efd5d3; }
+  .demo-seller-shell #panel-users .customer-batch-delete-button:hover:not(:disabled) { border-color: #e4b5b2; background: #fff5f4; color: #91251f; }
+  .demo-seller-shell #panel-users .customer-batch-delete-button:disabled { cursor: not-allowed; opacity: .48; }
+  .demo-seller-shell #panel-users .customer-batch-confirm-button { flex: 0 0 auto; border-color: #a73530; background: #a73530; color: #fff; }
+  .demo-seller-shell #panel-users .customer-batch-confirm-button:hover:not(:disabled) { border-color: #91251f; background: #91251f; }
+  .demo-seller-shell #panel-users .customer-batch-confirm-button:disabled { cursor: not-allowed; opacity: .48; }
+  .demo-seller-shell #panel-users .customer-check-cell { width: 38px; padding-right: 4px; text-align: center; }
+  .demo-seller-shell #panel-users .customer-check-cell input { accent-color: #06c; }
   .demo-seller-shell #panel-users .customer-code-cell { display: flex; align-items: center; gap: 8px; }
   .demo-seller-shell #panel-users .customer-tier-mark { display: inline-flex; min-width: 30px; height: 22px; align-items: center; justify-content: center; padding: 0 6px; border-radius: 6px; background: #eaf3ff; color: #06c; font-size: 10px; font-weight: 650; }
+  .demo-seller-shell #panel-users .customer-name-line { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+  .demo-seller-shell #panel-users .customer-disabled-badge { display: inline-flex; align-items: center; gap: 4px; padding: 2px 7px 2px 5px; border: 1px solid #efc4c0; border-radius: 999px; background: #fff1f0; color: #b42318; font-size: 10px; font-weight: 650; line-height: 1.35; white-space: nowrap; }
+  .demo-seller-shell #panel-users .customer-disabled-badge svg { width: 12px; height: 12px; flex: 0 0 12px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-width: 1.8; }
+  .demo-seller-shell #panel-users .customer-credit-balance { color: #174d42; font-variant-numeric: tabular-nums; }
   .demo-seller-shell #panel-users .customer-referrer-rate { display: block; margin-top: 4px; color: #6e6e73; font-size: 12px; }
   .demo-seller-shell #panel-users .customer-pagination { border-top: 1px solid #e5e5ea; }
   .customer-details-modal .customer-order-filter-card { display: grid; gap: 10px; margin-bottom: 16px; padding: 12px 20px; }

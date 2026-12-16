@@ -9,7 +9,10 @@ let server, Component, merchantApi, translationKey, translate
 const merchant = {
   id: 17, code: 'TEST', name: 'Test merchant', active: true, shippingFee: '20.00',
   updatedAt: '2026-10-30T00:00:00Z', domain: 'merchant.example.test', logoUrl: '/logo.svg', theme: 'classic',
+  shippingFees: { v1: '10.00', v2: '12.00', v3: '14.00', v4: '16.00', v5: '18.00', v6: '20.00' },
+  freeShippingThresholds: { v1: null, v2: null, v3: null, v4: null, v5: null, v6: null },
   registrationEnabled: false, mailSettings: null,
+  commissionEnabled: true, referralRewardEnabled: true, referralRewardAmount: '10.00',
   administrator: { id: 31, account: 'initial-admin', name: 'Initial admin', active: true },
 }
 
@@ -21,11 +24,12 @@ before(async () => {
 })
 after(async () => { await server?.close() })
 
-async function form(item = merchant, language = 'zh-CN') {
+async function form(item = merchant, language = 'zh-CN', prepare) {
   let state
   const wrapper = { ...Component, setup(props, context) {
     state = Component.setup(props, context)
     state.open(item)
+    prepare?.(state)
     return state
   } }
   const app = createSSRApp(wrapper)
@@ -164,6 +168,98 @@ test('Telegram links require an official HTTPS host and are included in the save
     merchantApi.update = originalUpdate
     merchantApi.page = originalPage
   }
+})
+
+test('referral reward settings are restored into the editor and included in update payloads', async () => {
+  const originalUpdate = merchantApi.update, originalPage = merchantApi.page
+  const calls = []
+  merchantApi.update = async (...args) => { calls.push(args); return merchant }
+  merchantApi.page = async () => ({ items: [merchant], page: 1, total: 1, totalPages: 1 })
+  try {
+    const { html, state } = await form({ ...merchant, referralRewardEnabled: true, referralRewardAmount: '12.50' })
+    assert.equal(state.draft.referralRewardEnabled, true)
+    assert.equal(state.draft.referralRewardAmount, '12.50')
+    assert.match(html, /启用邀请注册抵扣金/)
+    await state.save()
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0][1].referralRewardEnabled, true)
+    assert.equal(calls[0][1].referralRewardAmount, '12.50')
+  } finally {
+    merchantApi.update = originalUpdate
+    merchantApi.page = originalPage
+  }
+})
+
+test('new merchants submit referral reward settings in the create payload', async () => {
+  const originalCreate = merchantApi.create, originalPage = merchantApi.page
+  const calls = []
+  merchantApi.create = async (...args) => { calls.push(args); return merchant }
+  merchantApi.page = async () => ({ items: [merchant], page: 1, total: 1, totalPages: 1 })
+  try {
+    const { state } = await form(null)
+    Object.assign(state.draft, {
+      code: 'NEWSHOP',
+      name: 'New shop',
+      domain: 'new.example.test',
+      adminAccount: 'new-admin',
+      adminName: 'New Admin',
+      password: 'NewAdminPass123!',
+      confirmation: 'NewAdminPass123!',
+      referralRewardEnabled: true,
+      referralRewardAmount: '15.75',
+    })
+    await state.save()
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0][0].referralRewardEnabled, true)
+    assert.equal(calls[0][0].referralRewardAmount, '15.75')
+  } finally {
+    merchantApi.create = originalCreate
+    merchantApi.page = originalPage
+  }
+})
+
+test('enabled referral reward amounts must be positive and have at most two decimals', async () => {
+  const originalUpdate = merchantApi.update, originalPage = merchantApi.page
+  let calls = 0
+  merchantApi.update = async () => { calls++; return merchant }
+  merchantApi.page = async () => ({ items: [merchant], page: 1, total: 1, totalPages: 1 })
+  try {
+    const { state } = await form()
+    for (const amount of ['0.00', '-1.00', '12.345']) {
+      state.open(merchant)
+      state.draft.referralRewardEnabled = true
+      state.draft.referralRewardAmount = amount
+      await state.save()
+      assert.equal(calls, 0)
+      assert.match(state.error.value, /抵扣金金额须为非负金额/)
+    }
+    state.open(merchant)
+    state.draft.referralRewardEnabled = false
+    state.draft.referralRewardAmount = '0.00'
+    await state.save()
+    assert.equal(calls, 1)
+  } finally {
+    merchantApi.update = originalUpdate
+    merchantApi.page = originalPage
+  }
+})
+
+test('merchant list shows referral reward status and amount', async () => {
+  const { html } = await form(merchant, 'zh-CN', state => {
+    state.result.value = {
+      items: [
+        { ...merchant, id: 17, code: 'ON', referralRewardEnabled: true, referralRewardAmount: '12.50' },
+        { ...merchant, id: 18, code: 'OFF', referralRewardEnabled: false, referralRewardAmount: '10.00' },
+      ],
+      page: 1,
+      total: 2,
+      totalPages: 1,
+    }
+  })
+  assert.match(html, /抵扣金/)
+  assert.doesNotMatch(html, /邀请奖励/)
+  assert.match(html, /开启 · USD 12\.50/)
+  assert.match(html, /关闭/)
 })
 
 test('an in-progress test email prevents closing, saving, and duplicate sends', async () => {

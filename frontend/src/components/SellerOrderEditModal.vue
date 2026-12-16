@@ -54,11 +54,15 @@ const subtotal = computed(() => {
 })
 const shipping = computed(() => cents(order.value?.shippingFee ?? '0'))
 const discount = computed(() => cents(discountAmount.value.trim() || '0'))
-const total = computed(() => subtotal.value !== null && shipping.value !== null && discount.value !== null ? subtotal.value + shipping.value - discount.value : null)
+const credit = computed(() => cents(String(order.value?.creditAmount ?? '0')))
+const total = computed(() => subtotal.value !== null && shipping.value !== null && discount.value !== null && credit.value !== null
+  ? subtotal.value + shipping.value - discount.value - credit.value : null)
 const discountError = computed(() => {
   if (discount.value === null) return '优惠额必须为非负金额，最多两位小数。'
   if (subtotal.value !== null && discount.value > subtotal.value) return '优惠额不能超过商品金额。'
-  if (discount.value > 0n && total.value !== null && total.value <= 0n) return '优惠后应付金额必须大于 0。'
+  if (credit.value === null) return '抵扣金金额无效。'
+  if (total.value !== null && total.value < 0n) return '优惠额与抵扣金合计不能超过订单应付金额。'
+  if (credit.value === 0n && discount.value > 0n && total.value !== null && total.value <= 0n) return '优惠后应付金额必须大于 0。'
   return ''
 })
 const priceChanged = computed(() => items.value.some(item => {
@@ -151,7 +155,7 @@ async function save() {
     emit('saved', result)
   } catch (value) {
     error.value = errorText(value)
-    if (value instanceof ApiRequestError && ['ORDER_CHANGED', 'ORDER_NOT_EDITABLE', 'ORDER_AMOUNT_LOCKED'].includes(value.code)) stale.value = true
+    if (value instanceof ApiRequestError && ['ORDER_CHANGED', 'ORDER_NOT_EDITABLE', 'ORDER_AMOUNT_LOCKED', 'ORDER_CREDIT_CHANGED'].includes(value.code)) stale.value = true
   } finally { saving.value = false }
 }
 function close() { if (!saving.value && !productPickerOpen.value) emit('close') }
@@ -176,7 +180,7 @@ onMounted(load)
       </div>
       <div class="seller-order-add-product"><button ref="addProductButton" class="btn btn-outline" type="button" :disabled="disabled" aria-haspopup="dialog" @click="productPickerOpen = true"><span aria-hidden="true">＋</span> {{ t('新增商品') }}</button><small v-if="locked">{{ t('仅可添加零价赠品') }}</small></div>
       <label class="form-group">{{ t('优惠额 (USD)') }}<input v-model="discountAmount" type="text" inputmode="decimal" autocomplete="off" maxlength="19" :disabled="disabled || locked" :aria-invalid="Boolean(discountError)" :aria-describedby="[locked && 'edit-discount-hint', discountError && 'edit-discount-error'].filter(Boolean).join(' ') || undefined"><small v-if="locked" id="edit-discount-hint">{{ t('已有确认收款，优惠额已锁定。') }}</small><small v-if="discountError" id="edit-discount-error" role="alert">{{ t(discountError) }}</small></label>
-      <div class="summary-lines"><div><span>{{ t('商品小计（预览）') }}</span><strong>{{ money(subtotal) }}</strong></div><div><span>{{ t('运费') }}</span><strong>{{ money(shipping) }}</strong></div><div v-if="discount && discount > 0n"><span>{{ t('优惠额') }}</span><strong>−{{ money(discount) }}</strong></div><div class="summary-total"><span>{{ t('应付（预览）') }}</span><strong>{{ discountError ? '—' : money(total) }}</strong></div></div>
+      <div class="summary-lines"><div><span>{{ t('商品小计（预览）') }}</span><strong>{{ money(subtotal) }}</strong></div><div><span>{{ t('运费') }}</span><strong>{{ money(shipping) }}</strong></div><div v-if="discount && discount > 0n"><span>{{ t('优惠额') }}</span><strong>−{{ money(discount) }}</strong></div><div v-if="credit && credit > 0n"><span>{{ t('抵扣金') }}</span><strong>−{{ money(credit) }}</strong></div><div class="summary-total"><span>{{ t(credit && credit > 0n ? '现金应付（预览）' : '应付（预览）') }}</span><strong>{{ discountError ? '—' : money(total) }}</strong></div></div>
       <label class="form-group">{{ t('修改原因') }}{{ priceChanged ? t('（必填）') : t('（选填，调价时必填）') }}<textarea v-model="reason" maxlength="256" :disabled="disabled" :placeholder="t('例如：客户调整商品或协商价格')"></textarea></label>
     </template>
     <div class="modal-actions"><button class="modal-cancel" type="button" :disabled="saving" @click="close">{{ t('取消') }}</button><button class="modal-save" type="button" :disabled="disabled || !order || Boolean(discountError)" :aria-busy="saving" @click="save">{{ saving ? t('保存中…') : t('保存修改') }}</button></div>

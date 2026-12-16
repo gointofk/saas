@@ -16,10 +16,13 @@ com/dailyactivity/identity/application/CustomerAccessCounterTest$RecordingSyncSe
 com/dailyactivity/auth/MenuAuthorizationInterceptorTest$TestHandler.class
 com/dailyactivity/merchant/MerchantAuthorizationTest.class
 com/dailyactivity/auth/PasswordHasherPolicyTest.class
+com/dailyactivity/merchant/PrdMerchantReferralRewardConfigTest.class
 com/dailyactivity/identity/api/CustomerRequestCountFilterTest.class
+com/dailyactivity/order/OrderCancelLockOrderTest$StopAfterRestore.class
 com/dailyactivity/order/OrderQuantityPricingTest.class
 com/dailyactivity/commission/PrdCommissionTest.class
 com/dailyactivity/identity/PrdIdentityBoundaryTest.class
+com/dailyactivity/reward/PrdReferralRewardTest.class
 com/dailyactivity/file/ParcelUploadTokenTest.class
 com/dailyactivity/merchant/StorefrontSecurityTest$StorefrontProbe.class
 com/dailyactivity/order/StagedPaymentServiceTest.class
@@ -44,6 +47,7 @@ com/dailyactivity/order/PrdOrderBoundaryTest.class
 com/dailyactivity/order/PrdOrderAuditTest.class
 com/dailyactivity/auth/MenuAuthorizationInterceptorTest$MemberHandler.class
 com/dailyactivity/order/PrdOrderLifecycleTest.class
+com/dailyactivity/order/OrderCancelLockOrderTest.class
 com/dailyactivity/identity/application/CustomerAccessCounterTest.class
 com/dailyactivity/order/PrdOrderParcelTest.class
 com/dailyactivity/order/PrdOrderDiscountTest.class

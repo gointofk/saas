@@ -89,6 +89,36 @@ class OrderDiscountTest {
         verify(repository, never()).savePaymentSubmission(any(), anyString(), any(com.dailyactivity.auth.domain.Actor.class));
     }
 
+    @Test
+    @DisplayName("待核验付款申报存在时不能将现金应付编辑为 0")
+    void pendingSubmissionBlocksZeroCashEdit() {
+        when(repository.findAuditOrderForUpdate(1L, 1)).thenReturn(Optional.of(row("pending_verification", "pending", "0.00", "10.00")));
+        when(repository.pendingPaymentSubmission(1)).thenReturn(Optional.of(pendingSubmission()));
+        when(customers.find(1L, 2)).thenReturn(Optional.of(new CustomerRepository.Customer(2, "TST", "Test customer",
+                "customer@example.test", "regular", "V1", true, null, BigDecimal.ZERO, 0, 0,
+                BigDecimal.ZERO, 0, BigDecimal.ZERO, null, VERSION)));
+        when(repository.items(1)).thenReturn(List.of(new OrderRepository.ItemRow(11, 3, "TEST-SKU", "Test product", "regular", 1,
+                new BigDecimal("100.00"), new BigDecimal("100.00"))));
+
+        assertThatThrownBy(() -> service.updateAudit(SELLER, 1, new OrderService.AuditUpdate(
+                List.of(new OrderService.AuditEditItem(3, BigDecimal.ONE, new BigDecimal("10.00"), true)),
+                "协商减额", VERSION, new BigDecimal("0.00"))))
+                .isInstanceOf(ApiException.class).extracting("code").isEqualTo("PAYMENT_SUBMISSION_PENDING");
+        verify(repository, never()).updateItem(anyLong(), anyInt(), any(), any(com.dailyactivity.auth.domain.Actor.class));
+        verify(repository, never()).updateOrderAmounts(anyLong(), any(), any(), any(), any(com.dailyactivity.auth.domain.Actor.class));
+        verifyNoInteractions(inventory);
+    }
+
+    @Test
+    @DisplayName("待核验付款申报存在时审核优惠不能将现金应付改为 0")
+    void pendingSubmissionBlocksZeroCashDiscountApproval() {
+        when(repository.findAuditOrderForUpdate(1L, 1)).thenReturn(Optional.of(row("pending_verification", "pending", "0.00", "10.00")));
+        when(repository.pendingPaymentSubmission(1)).thenReturn(Optional.of(pendingSubmission()));
+
+        assertFailure(decision("90.00"), "PAYMENT_SUBMISSION_PENDING");
+        verifyNoWrites();
+    }
+
     @ParameterizedTest
     @ValueSource(strings = {"-0.01", "0.001", "100.01", "100.00"})
     @DisplayName("编辑优惠校验金额边界，非法输入不改商品、库存和订单")
@@ -286,10 +316,21 @@ class OrderDiscountTest {
     }
 
     private OrderRepository.OrderRow row(String paymentStatus, String auditStatus, String discount) {
+        return row(paymentStatus, auditStatus, discount, "0.00");
+    }
+
+    private OrderRepository.OrderRow row(String paymentStatus, String auditStatus, String discount, String credit) {
         BigDecimal amount = new BigDecimal(discount);
+        BigDecimal creditAmount = new BigDecimal(credit);
         return new OrderRepository.OrderRow(1, "TST-20261002-001", 2, "TST", "Test customer", "customer@example.test",
                 "rejected".equals(auditStatus) ? "cancelled" : "pending", paymentStatus, "{}", "Recipient", "City", null, null,
-                new BigDecimal("100.00"), new BigDecimal("0.00"), amount, new BigDecimal("100.00").subtract(amount),
-                null, null, null, VERSION, null, VERSION, null, auditStatus, null, null, null, null, "paid".equals(paymentStatus) ? new BigDecimal("100.00") : BigDecimal.ZERO, false);
+                new BigDecimal("100.00"), new BigDecimal("0.00"), amount, new BigDecimal("100.00").subtract(amount).subtract(creditAmount),
+                null, null, null, VERSION, null, VERSION, null, auditStatus, null, null, null, null,
+                "paid".equals(paymentStatus) ? new BigDecimal("100.00") : BigDecimal.ZERO, false, creditAmount);
+    }
+
+    private OrderRepository.PaymentSubmissionRow pendingSubmission() {
+        return new OrderRepository.PaymentSubmissionRow(8, 5, "{}", "pending-tx", new BigDecimal("90.00"),
+                VERSION, new BigDecimal("90.00"), "pending");
     }
 }

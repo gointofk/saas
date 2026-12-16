@@ -27,8 +27,9 @@ public class JdbcOrderRepository implements OrderRepository {
     @Override
     public long insertOrder(long merchantId, OrderCreate o) {
         KeyHolder h = new GeneratedKeyHolder();
+        String paymentStatus = o.creditAmount().signum() > 0 && o.total().signum() == 0 ? "paid" : "unpaid";
         try {
-            jdbc.update("INSERT INTO sales_order(merchant_id,order_no,quote_token_hash,customer_id,customer_code_snapshot,customer_name_snapshot,customer_email_snapshot,order_status,payment_status,currency,subtotal,shipping_fee,total_amount,address_snapshot,recipient_name,city,buyer_note,referrer_id_snapshot,referrer_name_snapshot,commission_rate_snapshot,commission_enabled_snapshot,created_at,created_by_user_id,created_by_type,updated_by_user_id,updated_by_type) VALUES(:merchantId,:orderNo,:quoteTokenHash,:customerId,:code,:name,:email,'pending','unpaid','USD',:subtotal,:shippingFee,:total,:addressSnapshot,:recipientName,:city,:buyerNote,:referrerId,:referrerName,:commissionRate,:commissionEnabled,:now,:actor,:actorType,:actor,:actorType)", new MapSqlParameterSource().addValue("merchantId", merchantId).addValue("orderNo", o.orderNo()).addValue("quoteTokenHash", o.quoteTokenHash()).addValue("customerId", o.customerId()).addValue("code", o.customerCode()).addValue("name", o.customerName()).addValue("email", o.customerEmail()).addValue("subtotal", o.subtotal()).addValue("shippingFee", o.shippingFee()).addValue("total", o.total()).addValue("addressSnapshot", o.addressSnapshot()).addValue("recipientName", o.recipientName()).addValue("city", o.city()).addValue("buyerNote", o.buyerNote()).addValue("referrerId", o.referrerId()).addValue("referrerName", o.referrerName()).addValue("commissionRate", o.commissionRate()).addValue("commissionEnabled", o.commissionEnabledSnapshot()).addValue("now", Timestamp.from(o.now())).addValue("actor", o.customerId()).addValue("actorType", "customer"), h, new String[]{"id"});
+            jdbc.update("INSERT INTO sales_order(merchant_id,order_no,quote_token_hash,customer_id,customer_code_snapshot,customer_name_snapshot,customer_email_snapshot,order_status,payment_status,currency,subtotal,shipping_fee,discount_amount,credit_amount,total_amount,address_snapshot,recipient_name,city,buyer_note,referrer_id_snapshot,referrer_name_snapshot,commission_rate_snapshot,commission_enabled_snapshot,created_at,created_by_user_id,created_by_type,updated_by_user_id,updated_by_type) VALUES(:merchantId,:orderNo,:quoteTokenHash,:customerId,:code,:name,:email,'pending',:paymentStatus,'USD',:subtotal,:shippingFee,0.00,:creditAmount,:total,:addressSnapshot,:recipientName,:city,:buyerNote,:referrerId,:referrerName,:commissionRate,:commissionEnabled,:now,:actor,:actorType,:actor,:actorType)", new MapSqlParameterSource().addValue("merchantId", merchantId).addValue("orderNo", o.orderNo()).addValue("quoteTokenHash", o.quoteTokenHash()).addValue("customerId", o.customerId()).addValue("code", o.customerCode()).addValue("name", o.customerName()).addValue("email", o.customerEmail()).addValue("paymentStatus", paymentStatus).addValue("subtotal", o.subtotal()).addValue("shippingFee", o.shippingFee()).addValue("creditAmount", o.creditAmount()).addValue("total", o.total()).addValue("addressSnapshot", o.addressSnapshot()).addValue("recipientName", o.recipientName()).addValue("city", o.city()).addValue("buyerNote", o.buyerNote()).addValue("referrerId", o.referrerId()).addValue("referrerName", o.referrerName()).addValue("commissionRate", o.commissionRate()).addValue("commissionEnabled", o.commissionEnabledSnapshot()).addValue("now", Timestamp.from(o.now())).addValue("actor", o.customerId()).addValue("actorType", "customer"), h, new String[]{"id"});
         } catch (DuplicateKeyException e) {
             if (quoteAlreadyUsedForUpdate(o.quoteTokenHash()))
                 throw ApiException.conflict("QUOTE_ALREADY_USED", "This checkout quote has already created an order.");
@@ -372,6 +373,37 @@ public class JdbcOrderRepository implements OrderRepository {
     }
 
     @Override
+    public void updateOrderAmounts(long orderId, BigDecimal subtotal, BigDecimal discountAmount,
+                                   BigDecimal creditAmount, BigDecimal total, Actor actorId) {
+        MapSqlParameterSource params = new MapSqlParameterSource().addValue("id", orderId)
+                .addValue("subtotal", subtotal).addValue("discount", discountAmount)
+                .addValue("credit", creditAmount).addValue("total", total)
+                .addValue("actor", actorId.id()).addValue("actorType", actorId.type());
+        jdbc.update("UPDATE sales_order SET subtotal=:subtotal,discount_amount=:discount,credit_amount=:credit,"
+                        + "total_amount=:total,"
+                        + "payment_status=CASE "
+                        + "WHEN :total=0 AND :credit>0 AND COALESCE((SELECT SUM(pr.received_amount) FROM payment_receipt pr WHERE pr.order_id=:id),0)=0 THEN 'paid' "
+                        + "WHEN :total>0 AND payment_status='paid' AND COALESCE((SELECT SUM(pr.received_amount) FROM payment_receipt pr WHERE pr.order_id=:id),0)=0 THEN 'unpaid' "
+                        + "ELSE payment_status END,"
+                        + "updated_at=UTC_TIMESTAMP(6),updated_by_user_id=:actor,updated_by_type=:actorType WHERE id=:id",
+                params);
+        jdbc.update("UPDATE billing_entry SET amount=:total,updated_at=UTC_TIMESTAMP(6) WHERE order_id=:id "
+                        + "AND bill_type='order_receivable' AND status IN ('unpaid','pending_verification')",
+                new MapSqlParameterSource().addValue("id", orderId).addValue("total", total));
+        BigDecimal commissionBase = subtotal.subtract(discountAmount);
+        jdbc.update("UPDATE commission_accrual SET base_amount=:base,commission_amount=ROUND(:base*rate/100,2),"
+                        + "updated_at=UTC_TIMESTAMP(6),updated_by_user_id=:actor,updated_by_type=:actorType "
+                        + "WHERE order_id=:id AND status IN ('estimated','payable')",
+                new MapSqlParameterSource().addValue("id", orderId).addValue("base", commissionBase)
+                        .addValue("actor", actorId.id()).addValue("actorType", actorId.type()));
+        jdbc.update("UPDATE billing_entry b JOIN commission_accrual a ON a.order_id=b.order_id "
+                        + "SET b.amount=a.commission_amount,b.updated_at=UTC_TIMESTAMP(6) "
+                        + "WHERE b.order_id=:id AND b.bill_type='commission_payable' "
+                        + "AND b.status IN ('estimated','payable') AND a.status IN ('estimated','payable')",
+                new MapSqlParameterSource("id", orderId));
+    }
+
+    @Override
     public void removeItem(long itemId, Actor actorId) {
         jdbc.update("UPDATE order_item SET deleted=id,updated_at=UTC_TIMESTAMP(6),updated_by_user_id=:actor,updated_by_type=:actorType WHERE id=:id AND deleted=0",
                 new MapSqlParameterSource("id", itemId).addValue("actor", actorId.id()).addValue("actorType", actorId.type()));
@@ -448,7 +480,7 @@ public class JdbcOrderRepository implements OrderRepository {
     }
 
     private String orderSql() {
-        return "SELECT o.id,o.order_no,o.customer_id,o.customer_code_snapshot,o.customer_name_snapshot,o.customer_email_snapshot,o.order_status,o.payment_status,o.address_snapshot,o.recipient_name,o.city,o.buyer_note,o.internal_note,o.subtotal,o.shipping_fee,o.discount_amount,o.total_amount,o.referrer_id_snapshot,o.referrer_name_snapshot,o.commission_rate_snapshot,o.created_at,o.updated_at,o.completed_at,o.cancelled_at,o.audit_status,o.audited_by_user_id,(SELECT u.name FROM seller u WHERE u.id=o.audited_by_user_id) audited_by_name,o.audited_at,o.audit_remark,COALESCE((SELECT SUM(pr.received_amount) FROM payment_receipt pr WHERE pr.order_id=o.id),0) paid_amount,EXISTS(SELECT 1 FROM order_event oe WHERE oe.order_id=o.id AND oe.action='payment_link_requested') payment_link_requested FROM sales_order o WHERE o.merchant_id=:merchantId";
+        return "SELECT o.id,o.order_no,o.customer_id,o.customer_code_snapshot,o.customer_name_snapshot,o.customer_email_snapshot,o.order_status,o.payment_status,o.address_snapshot,o.recipient_name,o.city,o.buyer_note,o.internal_note,o.subtotal,o.shipping_fee,o.discount_amount,o.credit_amount,o.total_amount,o.referrer_id_snapshot,o.referrer_name_snapshot,o.commission_rate_snapshot,o.created_at,o.updated_at,o.completed_at,o.cancelled_at,o.audit_status,o.audited_by_user_id,(SELECT u.name FROM seller u WHERE u.id=o.audited_by_user_id) audited_by_name,o.audited_at,o.audit_remark,COALESCE((SELECT SUM(pr.received_amount) FROM payment_receipt pr WHERE pr.order_id=o.id),0) paid_amount,EXISTS(SELECT 1 FROM order_event oe WHERE oe.order_id=o.id AND oe.action='payment_link_requested') payment_link_requested FROM sales_order o WHERE o.merchant_id=:merchantId";
     }
 
     private String filters(Long customerId, String status, String paymentStatus, String query, java.time.Instant from, java.time.Instant to) {
@@ -497,7 +529,7 @@ public class JdbcOrderRepository implements OrderRepository {
         Timestamp c = r.getTimestamp("created_at"), updated = r.getTimestamp("updated_at"), done = r.getTimestamp("completed_at"), cancel = r.getTimestamp("cancelled_at"), audited = r.getTimestamp("audited_at");
         long auditor = r.getLong("audited_by_user_id");
         Long auditorId = r.wasNull() ? null : auditor;
-        return new OrderRow(r.getLong("id"), r.getString("order_no"), r.getLong("customer_id"), r.getString("customer_code_snapshot"), r.getString("customer_name_snapshot"), r.getString("customer_email_snapshot"), r.getString("order_status"), r.getString("payment_status"), r.getString("address_snapshot"), r.getString("recipient_name"), r.getString("city"), r.getString("buyer_note"), r.getString("internal_note"), r.getBigDecimal("subtotal"), r.getBigDecimal("shipping_fee"), r.getBigDecimal("discount_amount"), r.getBigDecimal("total_amount"), (Long) r.getObject("referrer_id_snapshot"), r.getString("referrer_name_snapshot"), r.getBigDecimal("commission_rate_snapshot"), c.toInstant(), done == null ? null : done.toInstant(), updated.toInstant(), cancel == null ? null : cancel.toInstant(), r.getString("audit_status"), auditorId, r.getString("audited_by_name"), audited == null ? null : audited.toInstant(), r.getString("audit_remark"), r.getBigDecimal("paid_amount"), r.getBoolean("payment_link_requested"));
+        return new OrderRow(r.getLong("id"), r.getString("order_no"), r.getLong("customer_id"), r.getString("customer_code_snapshot"), r.getString("customer_name_snapshot"), r.getString("customer_email_snapshot"), r.getString("order_status"), r.getString("payment_status"), r.getString("address_snapshot"), r.getString("recipient_name"), r.getString("city"), r.getString("buyer_note"), r.getString("internal_note"), r.getBigDecimal("subtotal"), r.getBigDecimal("shipping_fee"), r.getBigDecimal("discount_amount"), r.getBigDecimal("total_amount"), (Long) r.getObject("referrer_id_snapshot"), r.getString("referrer_name_snapshot"), r.getBigDecimal("commission_rate_snapshot"), c.toInstant(), done == null ? null : done.toInstant(), updated.toInstant(), cancel == null ? null : cancel.toInstant(), r.getString("audit_status"), auditorId, r.getString("audited_by_name"), audited == null ? null : audited.toInstant(), r.getString("audit_remark"), r.getBigDecimal("paid_amount"), r.getBoolean("payment_link_requested"), r.getBigDecimal("credit_amount"));
     }
 
     private void requireApproved(OrderRow order) {

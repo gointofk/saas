@@ -54,6 +54,12 @@ public class JdbcAccountRepository implements AccountRepository {
     public void touchLastLogin(String type,long id,Instant now) {
         jdbc.update("UPDATE "+table(type)+" SET last_login_at=:time,updated_at=UTC_TIMESTAMP(6) WHERE id=:id AND deleted=0",new MapSqlParameterSource("id",id).addValue("time",Timestamp.from(now)));
     }
+    public void touchCustomerLogin(long id,Instant now,String clientIp) {
+        String ip=clientIp==null?null:clientIp.trim();
+        if(ip!=null&&(ip.isEmpty()||ip.length()>64)) ip=null;
+        jdbc.update("UPDATE `user` SET last_login_at=:time,last_visit_ip=COALESCE(:clientIp,last_visit_ip),updated_at=UTC_TIMESTAMP(6) WHERE id=:id AND deleted=0",
+                new MapSqlParameterSource("id",id).addValue("time",Timestamp.from(now)).addValue("clientIp",ip));
+    }
     public boolean incrementAuthVersion(String type,long id,long version) {
         return jdbc.update("UPDATE "+table(type)+" SET auth_version=auth_version+1,updated_at=UTC_TIMESTAMP(6) WHERE id=:id AND auth_version=:version AND deleted=0",new MapSqlParameterSource("id",id).addValue("version",version))==1;
     }

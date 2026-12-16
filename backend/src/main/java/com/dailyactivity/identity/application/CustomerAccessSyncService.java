@@ -18,7 +18,13 @@ public class CustomerAccessSyncService {
 
     @Transactional
     public void sync(LocalDate requestDate, Instant accessedAt, Map<Long, Long> counts) {
+        sync(requestDate, accessedAt, counts, Map.of());
+    }
+
+    @Transactional
+    public void sync(LocalDate requestDate, Instant accessedAt, Map<Long, Long> counts,
+                     Map<Long, CustomerRepository.Visit> latestVisits) {
         if (requestDate == null || accessedAt == null || counts == null || counts.isEmpty()) return;
-        customers.addDailyRequestCounts(requestDate, accessedAt, counts);
+        customers.addDailyRequestCounts(requestDate, accessedAt, counts, latestVisits);
     }
 }

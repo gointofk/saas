@@ -4,6 +4,7 @@ com/dailyactivity/common/ErrorResponse.class
 com/dailyactivity/auth/api/AuthController$CustomerLoginRequest.class
 com/dailyactivity/merchant/domain/ShippingFees.class
 com/dailyactivity/order/domain/port/OrderRepository$CustomerOrderFilterSummary.class
+com/dailyactivity/reward/api/ReferralRewardController$ClearRequest.class
 com/dailyactivity/order/application/OrderParcelService$ParcelItem.class
 com/dailyactivity/order/application/OrderService$CancelRequest.class
 com/dailyactivity/cart/application/CartService.class
@@ -28,6 +29,7 @@ com/dailyactivity/merchant/application/MerchantService$MailSettingsInput.class
 com/dailyactivity/order/infrastructure/JdbcParcelRepository.class
 com/dailyactivity/catalog/application/CatalogService$StockRequest.class
 com/dailyactivity/commission/application/CommissionService.class
+com/dailyactivity/reward/domain/port/ReferralRewardRepository.class
 com/dailyactivity/export/application/ExportService.class
 com/dailyactivity/merchant/infrastructure/SmtpMerchantEmailSender.class
 com/dailyactivity/file/application/FileService.class
@@ -75,9 +77,11 @@ com/dailyactivity/order/api/OrderController.class
 com/dailyactivity/file/api/MerchantLogoController.class
 com/dailyactivity/order/domain/port/ParcelRepository.class
 com/dailyactivity/auth/application/AccountService.class
+com/dailyactivity/reward/domain/port/ReferralRewardRepository$LockedReward.class
 com/dailyactivity/identity/infrastructure/JdbcCustomerRepository.class
 com/dailyactivity/export/application/ExportService$ExportRequest.class
 com/dailyactivity/merchant/domain/port/MerchantSecretProtector.class
+com/dailyactivity/identity/api/CustomerController$CustomerDeleteRequest.class
 com/dailyactivity/catalog/infrastructure/JdbcCatalogRepository.class
 com/dailyactivity/auth/infrastructure/JwtKeyProvider.class
 com/dailyactivity/auth/api/MenuAuthorizationInterceptor.class
@@ -87,11 +91,13 @@ com/dailyactivity/common/WebConfig.class
 com/dailyactivity/auth/api/AuthController$SellerLoginRequest.class
 com/dailyactivity/catalog/application/CatalogService$ProductStatusRequest.class
 com/dailyactivity/merchant/api/StorefrontController$Brand.class
+com/dailyactivity/reward/domain/port/ReferralRewardRepository$OrderCreditApplication.class
 com/dailyactivity/payment/application/PaymentService.class
 com/dailyactivity/billing/application/BillingService.class
 com/dailyactivity/identity/application/AddressService.class
 com/dailyactivity/order/application/OrderService$CartRequest.class
 com/dailyactivity/commission/application/CommissionService$SettlementRequest.class
+com/dailyactivity/reward/infrastructure/JdbcReferralRewardRepository.class
 com/dailyactivity/file/api/FileController.class
 com/dailyactivity/identity/domain/port/AddressRepository$Address.class
 com/dailyactivity/catalog/application/ProductPriceCsvService$Evaluation.class
@@ -106,6 +112,7 @@ com/dailyactivity/catalog/application/ProductPriceCsvService$Issue.class
 com/dailyactivity/catalog/infrastructure/JdbcCatalogRepository$ProductCoaRow.class
 com/dailyactivity/inventory/domain/port/InventoryRepository$StockMovement.class
 com/dailyactivity/order/application/OrderService$CreateRequest.class
+com/dailyactivity/reward/domain/port/ReferralRewardRepository$RewardRow.class
 com/dailyactivity/catalog/application/CatalogService$ProductVersionRequest.class
 com/dailyactivity/identity/domain/port/CustomerRegistrationRepository.class
 com/dailyactivity/DailyActivityApplication.class
@@ -140,6 +147,7 @@ com/dailyactivity/auth/api/AuthController.class
 com/dailyactivity/certificate/domain/port/CertificateRepository$ProductBinding.class
 com/dailyactivity/catalog/domain/port/CatalogRepository$ProductView.class
 com/dailyactivity/cart/domain/port/CartRepository.class
+com/dailyactivity/identity/domain/port/CustomerRepository$Visit.class
 com/dailyactivity/auth/api/RequireMenu.class
 com/dailyactivity/catalog/application/ProductPriceCsvService$Upload.class
 com/dailyactivity/export/application/ExportService$ExportFile.class
@@ -147,6 +155,7 @@ com/dailyactivity/certificate/domain/port/CertificateRepository$ProductDetail.cl
 com/dailyactivity/identity/application/CustomerAccessSyncService.class
 com/dailyactivity/cart/domain/port/CartRepository$CartLine.class
 com/dailyactivity/export/infrastructure/JdbcExportRepository.class
+com/dailyactivity/reward/domain/port/ReferralRewardRepository$LedgerEntry.class
 com/dailyactivity/config/QuoteProperties.class
 com/dailyactivity/catalog/application/ProductPriceCsvService$PriceCsvChange.class
 com/dailyactivity/export/application/ExportService$ExportPreview.class
@@ -170,10 +179,12 @@ com/dailyactivity/export/domain/port/ExportRepository.class
 com/dailyactivity/identity/application/CustomerAccessCounter.class
 com/dailyactivity/identity/domain/port/CustomerRegistrationRepository$Challenge.class
 com/dailyactivity/config/FileProperties.class
+com/dailyactivity/identity/application/CustomerAccessCounter$Access.class
 com/dailyactivity/merchant/application/StorefrontService.class
 com/dailyactivity/payment/domain/port/PaymentRepository$Channel.class
 com/dailyactivity/commission/infrastructure/JdbcCommissionRepository.class
 com/dailyactivity/order/application/OrderParcelService.class
+com/dailyactivity/reward/api/ReferralRewardController.class
 com/dailyactivity/common/WebConfig$1.class
 com/dailyactivity/auth/api/AuthSupport.class
 com/dailyactivity/identity/domain/port/AddressRepository.class
@@ -218,16 +229,19 @@ com/dailyactivity/merchant/application/MerchantService$MerchantView.class
 com/dailyactivity/identity/application/AddressService$AddressRequest.class
 com/dailyactivity/identity/api/CustomerController.class
 com/dailyactivity/payment/domain/port/PaymentRepository$ChannelInput.class
+com/dailyactivity/reward/domain/port/ReferralRewardRepository$Totals.class
 com/dailyactivity/commission/domain/port/CommissionRepository.class
 com/dailyactivity/certificate/domain/port/CertificateRepository.class
 com/dailyactivity/platform/application/PlatformOperationsService.class
 com/dailyactivity/order/domain/port/ParcelRepository$ParcelRow.class
 com/dailyactivity/order/domain/port/OrderRepository$OrderCreate.class
 com/dailyactivity/order/application/OrderParcelService$FulfillmentSummary.class
+com/dailyactivity/reward/domain/port/ReferralRewardRepository$LedgerRow.class
 com/dailyactivity/merchant/domain/port/MerchantEmailSender.class
 com/dailyactivity/order/application/OrderService$AuditUpdate.class
 com/dailyactivity/commission/domain/port/CommissionRepository$Accrual.class
 com/dailyactivity/identity/api/AddressController.class
+com/dailyactivity/reward/domain/port/ReferralRewardRepository$CreditAccount.class
 com/dailyactivity/order/application/OrderService$SellerUpdate.class
 com/dailyactivity/auth/application/LoginRateLimiter.class
 com/dailyactivity/file/infrastructure/JdbcFileRepository.class
@@ -240,6 +254,7 @@ com/dailyactivity/auth/api/TrustedClientIpResolver.class
 com/dailyactivity/catalog/application/ProductPriceCsvService$PriceCsvImportResult.class
 com/dailyactivity/catalog/domain/port/ProductPriceCsvRepository$ProductPrice.class
 com/dailyactivity/identity/application/CustomerCodeGenerator.class
+com/dailyactivity/reward/domain/port/ReferralRewardRepository$LedgerFilter.class
 com/dailyactivity/order/domain/port/OrderRepository$OrderRow.class
 com/dailyactivity/platform/infrastructure/JdbcPlatformOperationsRepository.class
 com/dailyactivity/order/domain/port/OrderRepository$EventRow.class
@@ -257,8 +272,10 @@ com/dailyactivity/export/domain/port/ExportRepository$Filter.class
 com/dailyactivity/catalog/domain/port/CatalogRepository$ProductCommand.class
 com/dailyactivity/catalog/domain/QuantityPricing$TierPrices.class
 com/dailyactivity/identity/application/MemberService.class
+com/dailyactivity/reward/application/ReferralRewardService.class
 com/dailyactivity/commission/domain/port/CommissionRepository$SettlementRequest.class
 com/dailyactivity/catalog/domain/port/CatalogRepository.class
+com/dailyactivity/reward/domain/port/ReferralRewardRepository$RewardFilter.class
 com/dailyactivity/payment/infrastructure/JdbcPaymentRepository.class
 com/dailyactivity/merchant/application/MerchantService$MerchantEmailSettingsView.class
 com/dailyactivity/order/application/OrderService$PaymentRequest.class

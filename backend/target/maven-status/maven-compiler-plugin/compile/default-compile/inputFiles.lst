@@ -119,3 +119,7 @@
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/platform/application/PlatformOperationsService.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/platform/domain/port/PlatformOperationsRepository.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/platform/infrastructure/JdbcPlatformOperationsRepository.java
+/Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/reward/api/ReferralRewardController.java
+/Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/reward/application/ReferralRewardService.java
+/Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/reward/domain/port/ReferralRewardRepository.java
+/Users/xuqijin/Documents/project/github.com/saas/backend/src/main/java/com/dailyactivity/reward/infrastructure/JdbcReferralRewardRepository.java

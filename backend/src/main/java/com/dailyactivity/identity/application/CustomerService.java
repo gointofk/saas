@@ -15,13 +15,14 @@ import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
 @Service
 public class CustomerService {
-    private static final List<String> CUSTOMER_SORT_FIELDS = List.of("createdAt", "lastLogin");
+    private static final List<String> CUSTOMER_SORT_FIELDS = List.of("createdAt", "lastLogin", "creditBalance");
     private final CustomerRepository customers;
     private final AccountService accounts;
     private final AccountRepository users;
@@ -117,6 +118,20 @@ public class CustomerService {
         if (password == null || !password.equals(confirmation))
             throw ApiException.badRequest("PASSWORD_CONFIRMATION_MISMATCH", "Password confirmation does not match.");
         customers.setPassword(p.merchantId(), id, PasswordHasher.hash(password), p.userId());
+    }
+
+    @Transactional
+    public void delete(Principal p, List<Long> ids) {
+        accounts.requireMenu(p, "customers");
+        if (ids == null || ids.isEmpty() || ids.size() > 100
+                || ids.stream().anyMatch(id -> id == null || id < 1)) {
+            throw ApiException.badRequest("INVALID_CUSTOMER_IDS", "Select one or more customers to delete.");
+        }
+        List<Long> uniqueIds = List.copyOf(new LinkedHashSet<>(ids));
+        int deleted = customers.softDelete(p.merchantId(), uniqueIds, p.userId());
+        if (deleted != uniqueIds.size()) {
+            throw ApiException.notFound("One or more customers were not found.");
+        }
     }
 
     @Transactional(readOnly = true)
@@ -232,7 +247,9 @@ public class CustomerService {
             v.put("totalAmount", c.totalAmount());
             v.put("unpaidAmount", c.unpaidAmount());
         }
+        v.put("creditBalance", c.creditBalance());
         v.put("lastLogin", c.lastLoginAt());
+        v.put("lastVisitIp", c.lastVisitIp());
         LocalDate lastLoginDate = c.lastLoginAt() == null ? null : c.lastLoginAt().atZone(ZoneOffset.UTC).toLocalDate();
         v.put("requestCount", lastLoginDate != null && lastLoginDate.equals(c.requestCountDate()) ? c.dailyRequestCount() : 0);
         v.put("createdAt", c.createdAt());

@@ -120,7 +120,8 @@ async function copyReceivingAddress() {
         <div v-if="order.subtotal != null"><dt>{{ t('Subtotal') }}</dt><dd>{{ money(order.subtotal) }}</dd></div>
         <div v-if="order.shippingFee != null"><dt>{{ t('Shipping') }}</dt><dd>{{ money(order.shippingFee) }}</dd></div>
         <div v-if="Number(order.discountAmount) > 0"><dt>{{ t('Discount') }}</dt><dd>−{{ money(order.discountAmount) }}</dd></div>
-        <div class="payment-modal-total"><dt>{{ t('Total') }}</dt><dd>{{ money(order.total) }}</dd></div>
+        <div v-if="Number(order.creditAmount) > 0"><dt>{{ t('Store credit applied') }}</dt><dd>−{{ money(order.creditAmount) }}</dd></div>
+        <div class="payment-modal-total"><dt>{{ t(Number(order.creditAmount) > 0 ? 'Cash amount due' : 'Total') }}</dt><dd>{{ money(order.total) }}</dd></div>
       </dl>
       <dl v-if="order.status !== 'cancelled' && ['pending_verification', 'partially_paid'].includes(order.paymentStatus)" class="payment-modal-totals">
         <div><dt>{{ t('Amount paid') }}</dt><dd>{{ money(order.paidAmount) }}</dd></div>

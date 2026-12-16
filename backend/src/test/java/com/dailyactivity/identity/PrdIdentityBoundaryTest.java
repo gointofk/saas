@@ -1,11 +1,13 @@
 package com.dailyactivity.identity;
 
 import com.dailyactivity.auth.application.AccountService;
+import com.dailyactivity.auth.domain.Principal;
 import com.dailyactivity.common.ApiException;
 import com.dailyactivity.identity.application.AddressService;
 import com.dailyactivity.identity.application.CustomerAccessSyncService;
 import com.dailyactivity.identity.application.CustomerService;
 import com.dailyactivity.identity.application.MemberService;
+import com.dailyactivity.identity.domain.port.CustomerRepository;
 import com.dailyactivity.support.PrdDatabaseTest;
 import com.dailyactivity.support.PrdTestFixture;
 import org.junit.jupiter.api.DisplayName;
@@ -90,6 +92,41 @@ class PrdIdentityBoundaryTest extends PrdDatabaseTest {
     }
 
     @Test
+    @DisplayName("客户登录记录最近使用的 IP，后续登录覆盖旧值")
+    void customerLoginRecordsLatestClientIp() {
+        accounts.customerLogin(data.customer().merchantId(), data.customerEmail(),
+                PrdTestFixture.CUSTOMER_PASSWORD, "203.0.113.25");
+        assertThat(customers.get(seller(), data.customerId()))
+                .containsEntry("lastVisitIp", "203.0.113.25");
+
+        accounts.customerLogin(data.customer().merchantId(), data.customerEmail(),
+                PrdTestFixture.CUSTOMER_PASSWORD, "2001:db8::25");
+        assertThat(customers.get(seller(), data.customerId()))
+                .containsEntry("lastVisitIp", "2001:db8::25");
+    }
+
+    @Test
+    @DisplayName("延迟同步的旧访问 IP 不覆盖更新的登录记录")
+    void customerAccessSyncKeepsNewerVisitIp() {
+        LocalDate day = LocalDate.of(2026, 12, 10);
+        Instant loginAt = Instant.parse("2026-12-10T10:30:00Z");
+        jdbc.update("UPDATE `user` SET last_login_at=?,last_visit_ip=? WHERE id=?",
+                Timestamp.from(loginAt), "198.51.100.30", data.customerId());
+
+        accessSync.sync(day, loginAt, Map.of(data.customerId(), 1L),
+                Map.of(data.customerId(), new CustomerRepository.Visit(
+                        "203.0.113.90", loginAt.minusSeconds(120))));
+        assertThat(customers.get(seller(), data.customerId()))
+                .containsEntry("lastVisitIp", "198.51.100.30");
+
+        accessSync.sync(day, loginAt, Map.of(data.customerId(), 1L),
+                Map.of(data.customerId(), new CustomerRepository.Visit(
+                        "203.0.113.91", loginAt.plusSeconds(20))));
+        assertThat(customers.get(seller(), data.customerId()))
+                .containsEntry("lastVisitIp", "203.0.113.91");
+    }
+
+    @Test
     @DisplayName("客户列表按注册时间和最近访问排序，未访问客户始终排在最后")
     void customerListSortsByRegistrationAndLastVisit() {
         String token = UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT);
@@ -119,6 +156,96 @@ class PrdIdentityBoundaryTest extends PrdDatabaseTest {
         assertThat(customers.page(seller(), token, 1, null, false, "lastLogin", "desc").items())
                 .extracting(item -> ((Number) item.get("id")).longValue())
                 .containsExactly(data.customerId(), data.referrerId(), thirdId);
+    }
+
+    @Test
+    @DisplayName("客户列表返回抵扣金余额和最近访问 IP，并支持按抵扣金余额排序")
+    void customerListShowsCreditBalanceAndLastVisitIp() {
+        String token = UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT);
+        jdbc.update("UPDATE `user` SET name=?,last_visit_ip=? WHERE id=?",
+                "Credit " + token + " Referrer", "203.0.113.11", data.referrerId());
+        jdbc.update("UPDATE `user` SET name=?,last_visit_ip=? WHERE id=?",
+                "Credit " + token + " Customer", "2001:db8::12", data.customerId());
+        String thirdEmail = "credit-" + token.toLowerCase(Locale.ROOT) + "@test.local";
+        jdbc.update("INSERT INTO `user`(merchant_id,email,name,password_hash,code,customer_type,price_tier,active,auth_version,created_by_user_id,updated_by_user_id) "
+                        + "VALUES(?,?,?,?,?,'regular','V1',1,0,?,?)",
+                data.customer().merchantId(), thirdEmail, "Credit " + token + " Third",
+                "test-hash", "B" + token.substring(0, 7), data.sellerId(), data.sellerId());
+        long thirdId = jdbc.queryForObject("SELECT id FROM `user` WHERE merchant_id=? AND email=?",
+                Long.class, data.customer().merchantId(), thirdEmail);
+        String balanceSql = "INSERT INTO customer_credit_account(merchant_id,customer_id,available_balance,"
+                + "frozen_balance,blocked_from_rewards) VALUES(?,?,?,0,0) "
+                + "ON DUPLICATE KEY UPDATE available_balance=VALUES(available_balance),"
+                + "frozen_balance=0,blocked_from_rewards=0";
+        jdbc.update(balanceSql, data.customer().merchantId(), data.referrerId(), new BigDecimal("5.00"));
+        jdbc.update(balanceSql, data.customer().merchantId(), data.customerId(), new BigDecimal("25.00"));
+        jdbc.update(balanceSql, data.customer().merchantId(), thirdId, new BigDecimal("10.00"));
+
+        var descending = customers.page(seller(), token, 1, null, false, "creditBalance", "desc");
+        assertThat(descending.items())
+                .extracting(item -> ((Number) item.get("id")).longValue())
+                .containsExactly(data.customerId(), thirdId, data.referrerId());
+        assertThat(descending.items().get(0))
+                .containsEntry("creditBalance", new BigDecimal("25.00"))
+                .containsEntry("lastVisitIp", "2001:db8::12");
+
+        assertThat(customers.page(seller(), token, 1, null, false, "creditBalance", "asc").items())
+                .extracting(item -> ((Number) item.get("id")).longValue())
+                .containsExactly(data.referrerId(), thirdId, data.customerId());
+    }
+
+    @Test
+    @DisplayName("卖家可批量软删除当前商户客户且列表不再显示")
+    void sellerCanBatchSoftDeleteCustomers() {
+        String token = UUID.randomUUID().toString().replace("-", "").substring(0, 8).toUpperCase(Locale.ROOT);
+        jdbc.update("UPDATE `user` SET name=? WHERE id=?", "Delete " + token + " Customer", data.customerId());
+        jdbc.update("UPDATE `user` SET name=? WHERE id=?", "Delete " + token + " Referrer", data.referrerId());
+
+        customers.delete(seller(), List.of(data.customerId(), data.referrerId()));
+
+        assertThat(customers.page(seller(), token, 1, null, false, "createdAt", "desc").items()).isEmpty();
+        for (long id : List.of(data.customerId(), data.referrerId())) {
+            Map<String, Object> row = jdbc.queryForMap(
+                    "SELECT deleted,active,auth_version,updated_by_type FROM `user` WHERE id=?", id);
+            assertThat(((Number) row.get("deleted")).longValue()).isEqualTo(id);
+            assertThat(row).containsEntry("active", false).containsEntry("updated_by_type", "seller");
+            assertThat(((Number) row.get("auth_version")).longValue()).isGreaterThan(0);
+        }
+        assertThatThrownBy(() -> accounts.customerLogin(data.customer().merchantId(), data.customerEmail(),
+                PrdTestFixture.CUSTOMER_PASSWORD))
+                .isInstanceOf(ApiException.class)
+                .extracting("code")
+                .isEqualTo("UNAUTHORIZED");
+    }
+
+    @Test
+    @DisplayName("批量删除客户拒绝空 ID、跨商户 ID 和缺少客户菜单的成员")
+    void customerBatchDeleteEnforcesValidationAndMerchantScope() {
+        assertThatThrownBy(() -> customers.delete(seller(), List.of()))
+                .isInstanceOf(ApiException.class)
+                .extracting("code")
+                .isEqualTo("INVALID_CUSTOMER_IDS");
+        assertThatThrownBy(() -> customers.delete(seller(), List.of(0L)))
+                .isInstanceOf(ApiException.class)
+                .extracting("code")
+                .isEqualTo("INVALID_CUSTOMER_IDS");
+
+        Principal restricted = PrdTestFixture.seedRestrictedSeller(jdbc, data.sellerId());
+        assertThatThrownBy(() -> customers.delete(restricted, List.of(data.customerId())))
+                .isInstanceOf(ApiException.class)
+                .extracting("code")
+                .isEqualTo("FORBIDDEN");
+        assertThat(jdbc.queryForObject("SELECT deleted FROM `user` WHERE id=?", Long.class, data.customerId()))
+                .isZero();
+
+        var other = PrdTestFixture.seed(jdbc, PrdTestFixture.merchant(jdbc,
+                "D" + UUID.randomUUID().toString().replace("-", "").substring(0, 20)));
+        assertThatThrownBy(() -> customers.delete(seller(), List.of(data.customerId(), other.customerId())))
+                .isInstanceOf(ApiException.class)
+                .extracting("code")
+                .isEqualTo("NOT_FOUND");
+        assertThat(jdbc.queryForObject("SELECT deleted FROM `user` WHERE id=?", Long.class, data.customerId()))
+                .isZero();
     }
 
     @Test

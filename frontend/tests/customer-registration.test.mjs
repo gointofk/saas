@@ -5,17 +5,18 @@ import { createServer } from 'vite'
 import { createSSRApp, h } from 'vue'
 import { renderToString } from '@vue/server-renderer'
 
-let server, Component, customerRegistrationApi
+let server, Component, customerRegistrationApi, parseRegistrationDeepLink
 
 before(async () => {
   server = await createServer({ root: fileURLToPath(new URL('..', import.meta.url)), optimizeDeps: { noDiscovery: true }, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' })
   ;({ default: Component } = await server.ssrLoadModule('/src/components/LoginScreen.vue'))
   ;({ customerRegistrationApi } = await server.ssrLoadModule('/src/lib/api.ts'))
+  ;({ parseRegistrationDeepLink } = await server.ssrLoadModule('/src/lib/registration-invite.ts'))
 })
 
 after(async () => { await server?.close() })
 
-async function registration(commissionEnabled = true) {
+async function registration(commissionEnabled = true, referralRewardEnabled = false) {
   let state
   const props = {
     area: 'customer',
@@ -26,6 +27,7 @@ async function registration(commissionEnabled = true) {
     language: 'en',
     registrationEnabled: true,
     commissionEnabled,
+    referralRewardEnabled,
     merchantName: 'Test merchant',
     merchantLogoUrl: '',
     t: text => text,
@@ -85,9 +87,49 @@ test('a provided invitation code must still contain 3 to 8 letters or digits', a
   }
 })
 
-test('invitation code field remains hidden when commission is disabled', async () => {
-  const { html } = await registration(false)
+test('invitation code field remains visible when only referral rewards are enabled', async () => {
+  const { html, state } = await registration(false, true)
+  assert.match(html, /Invitation code \(optional\)/)
+
+  const originalRegister = customerRegistrationApi.register
+  let body
+  customerRegistrationApi.register = async value => { body = value; return { registered: true } }
+  try {
+    state.registrationEmail.value = 'buyer@example.test'
+    state.registrationCode.value = '123456'
+    state.registrationName.value = 'Buyer'
+    state.registrationPassword.value = 'RegistrationPass123!'
+    state.registrationConfirmation.value = 'RegistrationPass123!'
+    state.registrationInviteCode.value = 'ab12'
+    await state.register()
+    assert.equal(body.inviteCode, 'AB12')
+  } finally {
+    customerRegistrationApi.register = originalRegister
+  }
+})
+
+test('invitation code field remains hidden when commission and referral rewards are both disabled', async () => {
+  const { html } = await registration(false, false)
   assert.doesNotMatch(html, /Invitation code/)
+})
+
+test('registration deep links prefill valid invite codes only when invitations are enabled', () => {
+  assert.deepEqual(parseRegistrationDeepLink('?register=1&invite=ab12', true, true), {
+    inviteCode: 'AB12',
+    openRegistration: true,
+    prefillInviteCode: 'AB12',
+  })
+  assert.deepEqual(parseRegistrationDeepLink('?register=1&invite=ab12', true, false), {
+    inviteCode: 'AB12',
+    openRegistration: true,
+    prefillInviteCode: '',
+  })
+  assert.deepEqual(parseRegistrationDeepLink('?register=1&invite=bad-code', true, true), {
+    inviteCode: '',
+    openRegistration: true,
+    prefillInviteCode: '',
+  })
+  assert.equal(parseRegistrationDeepLink('?register=1&invite=AB12', false, true).openRegistration, false)
 })
 
 test('customer registration enforces the 6-32 character password policy', async () => {

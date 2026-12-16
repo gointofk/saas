@@ -28,7 +28,7 @@ type ShippingThresholdDraft = Record<keyof MerchantFreeShippingThresholds, strin
 function zeroShippingFees(): ShippingFeeDraft { return { v1: '0.00', v2: '0.00', v3: '0.00', v4: '0.00', v5: '0.00', v6: '0.00' } }
 function emptyShippingThresholds(): ShippingThresholdDraft { return { v1: '', v2: '', v3: '', v4: '', v5: '', v6: '' } }
 const registrationTiers = ['V1', 'V2', 'V3', 'V4', 'V5', 'V6'] as const
-const draft = reactive({ domain: '', logoUrl: '/dailyactivity-logo.svg', theme: 'classic', whatsappNumber: '', telegramUrl: '', code: '', name: '', active: true, shippingFees: zeroShippingFees(), freeShippingThresholds: emptyShippingThresholds(), adminAccount: '', adminName: '', password: '', confirmation: '', registrationEnabled: false, registrationDefaultTier: 'V1' as typeof registrationTiers[number], commissionEnabled: true, cryptoEnabled: true, onlinePaymentLinkEnabled: false, smtpHost: '', smtpPort: '587', smtpUsername: '', smtpPassword: '', tlsMode: 'starttls' as 'starttls' | 'ssl', senderEmail: '', senderName: '', testRecipient: '' })
+const draft = reactive({ domain: '', logoUrl: '/dailyactivity-logo.svg', theme: 'classic', whatsappNumber: '', telegramUrl: '', code: '', name: '', active: true, shippingFees: zeroShippingFees(), freeShippingThresholds: emptyShippingThresholds(), adminAccount: '', adminName: '', password: '', confirmation: '', registrationEnabled: false, registrationDefaultTier: 'V1' as typeof registrationTiers[number], commissionEnabled: true, referralRewardEnabled: false, referralRewardAmount: '10.00', cryptoEnabled: true, onlinePaymentLinkEnabled: false, smtpHost: '', smtpPort: '587', smtpUsername: '', smtpPassword: '', tlsMode: 'starttls' as 'starttls' | 'ssl', senderEmail: '', senderName: '', testRecipient: '' })
 function message(e: unknown) { return e instanceof Error ? e.message : 'Request failed.' }
 async function load(page = result.value.page) {
   loading.value = true; error.value = ''
@@ -43,7 +43,7 @@ function open(item: Merchant | null = null) {
   mailExpanded.value = item?.registrationEnabled ?? false
   const shippingFees = Object.fromEntries(shippingTiers.map(tier => [tier, String(item?.shippingFees?.[tier] ?? '0.00')])) as ShippingFeeDraft
   const freeShippingThresholds = Object.fromEntries(shippingTiers.map(tier => [tier, item?.freeShippingThresholds?.[tier] == null ? '' : String(item.freeShippingThresholds[tier])])) as ShippingThresholdDraft
-  Object.assign(draft, { domain: item?.domain || '', logoUrl: item?.logoUrl || '/dailyactivity-logo.svg', theme: item?.theme || 'classic', whatsappNumber: item?.whatsappNumber || '', telegramUrl: item?.telegramUrl || '', code: item?.code || '', name: item?.name || '', active: item?.active ?? true, shippingFees, freeShippingThresholds, adminAccount: '', adminName: '', password: '', confirmation: '', registrationEnabled: item?.registrationEnabled ?? false, registrationDefaultTier: item?.registrationDefaultTier || 'V1', commissionEnabled: item?.commissionEnabled ?? true, cryptoEnabled: item?.cryptoEnabled ?? true, onlinePaymentLinkEnabled: item?.onlinePaymentLinkEnabled ?? false, smtpHost: item?.mailSettings?.smtpHost || '', smtpPort: String(item?.mailSettings?.smtpPort || 587), smtpUsername: item?.mailSettings?.smtpUsername || '', smtpPassword: '', tlsMode: item?.mailSettings?.tlsMode || 'starttls', senderEmail: item?.mailSettings?.senderEmail || '', senderName: item?.mailSettings?.senderName || '', testRecipient: '' })
+  Object.assign(draft, { domain: item?.domain || '', logoUrl: item?.logoUrl || '/dailyactivity-logo.svg', theme: item?.theme || 'classic', whatsappNumber: item?.whatsappNumber || '', telegramUrl: item?.telegramUrl || '', code: item?.code || '', name: item?.name || '', active: item?.active ?? true, shippingFees, freeShippingThresholds, adminAccount: '', adminName: '', password: '', confirmation: '', registrationEnabled: item?.registrationEnabled ?? false, registrationDefaultTier: item?.registrationDefaultTier || 'V1', commissionEnabled: item?.commissionEnabled ?? true, referralRewardEnabled: item?.referralRewardEnabled ?? false, referralRewardAmount: String(item?.referralRewardAmount ?? '10.00'), cryptoEnabled: item?.cryptoEnabled ?? true, onlinePaymentLinkEnabled: item?.onlinePaymentLinkEnabled ?? false, smtpHost: item?.mailSettings?.smtpHost || '', smtpPort: String(item?.mailSettings?.smtpPort || 587), smtpUsername: item?.mailSettings?.smtpUsername || '', smtpPassword: '', tlsMode: item?.mailSettings?.tlsMode || 'starttls', senderEmail: item?.mailSettings?.senderEmail || '', senderName: item?.mailSettings?.senderName || '', testRecipient: '' })
   modal.value = true
 }
 function close() { if (!saving.value && !testingMail.value && !uploadingLogo.value) { modal.value = false; draft.password = ''; draft.confirmation = ''; draft.smtpPassword = '' } }
@@ -100,6 +100,8 @@ async function save() {
   }
   if (!draft.name.trim() || !shippingTiers.every(tier => /^\d+(\.\d{1,2})?$/.test(String(draft.shippingFees[tier] ?? '').trim()))) { error.value = t('请填写商户名称及 V1 至 V6 的有效运费。'); return }
   if (!shippingTiers.every(tier => validThreshold(draft.freeShippingThresholds[tier]))) { error.value = t('免邮门槛须留空或填写大于 0 且最多两位小数的金额。'); return }
+  const referralRewardAmount = String(draft.referralRewardAmount ?? '').trim()
+  if (!/^\d+(\.\d{1,2})?$/.test(referralRewardAmount) || (draft.referralRewardEnabled && Number(referralRewardAmount) <= 0)) { error.value = t('抵扣金金额须为非负金额、最多两位小数，开启时须大于 0。'); return }
   const whatsappNumber = draft.whatsappNumber.trim()
   if (whatsappNumber && (!/^\+[0-9\s().-]+$/.test(whatsappNumber) || whatsappNumber.replace(/\D/g, '').length < 7 || whatsappNumber.replace(/\D/g, '').length > 15)) { error.value = t('WhatsApp 号码须以 + 开头，且包含 7 至 15 位数字。'); return }
   const telegramUrl = draft.telegramUrl.trim()
@@ -120,15 +122,17 @@ async function save() {
     const mailSettings = mailSettingsPayload()
     const shippingFees = Object.fromEntries(shippingTiers.map(tier => [tier, String(draft.shippingFees[tier] ?? '').trim()])) as MerchantShippingFees
     const freeShippingThresholds = Object.fromEntries(shippingTiers.map(tier => [tier, String(draft.freeShippingThresholds[tier] ?? '').trim() || null])) as MerchantFreeShippingThresholds
-    if (editing.value) await merchantApi.update(editing.value.id, { domain: draft.domain.trim(), logoUrl: draft.logoUrl.trim(), theme: draft.theme, whatsappNumber, telegramUrl, name: draft.name.trim(), active: draft.active, shippingFees, freeShippingThresholds, expectedUpdatedAt: editing.value.updatedAt, registrationEnabled: draft.registrationEnabled, registrationDefaultTier: draft.registrationDefaultTier, commissionEnabled: draft.commissionEnabled, cryptoEnabled: draft.cryptoEnabled, onlinePaymentLinkEnabled: draft.onlinePaymentLinkEnabled, mailSettings, ...(passwordRequested ? { password: draft.password, confirmation: draft.confirmation } : {}) })
-    else await merchantApi.create({ code: draft.code.trim(), domain: draft.domain.trim(), logoUrl: draft.logoUrl.trim(), theme: draft.theme, whatsappNumber, telegramUrl, name: draft.name.trim(), shippingFees, freeShippingThresholds, adminAccount: draft.adminAccount.trim(), adminName: draft.adminName.trim(), password: draft.password, confirmation: draft.confirmation, registrationEnabled: draft.registrationEnabled, registrationDefaultTier: draft.registrationDefaultTier, commissionEnabled: draft.commissionEnabled, cryptoEnabled: draft.cryptoEnabled, onlinePaymentLinkEnabled: draft.onlinePaymentLinkEnabled, mailSettings })
+    if (editing.value) await merchantApi.update(editing.value.id, { domain: draft.domain.trim(), logoUrl: draft.logoUrl.trim(), theme: draft.theme, whatsappNumber, telegramUrl, name: draft.name.trim(), active: draft.active, shippingFees, freeShippingThresholds, expectedUpdatedAt: editing.value.updatedAt, registrationEnabled: draft.registrationEnabled, registrationDefaultTier: draft.registrationDefaultTier, commissionEnabled: draft.commissionEnabled, referralRewardEnabled: draft.referralRewardEnabled, referralRewardAmount, cryptoEnabled: draft.cryptoEnabled, onlinePaymentLinkEnabled: draft.onlinePaymentLinkEnabled, mailSettings, ...(passwordRequested ? { password: draft.password, confirmation: draft.confirmation } : {}) })
+    else await merchantApi.create({ code: draft.code.trim(), domain: draft.domain.trim(), logoUrl: draft.logoUrl.trim(), theme: draft.theme, whatsappNumber, telegramUrl, name: draft.name.trim(), shippingFees, freeShippingThresholds, adminAccount: draft.adminAccount.trim(), adminName: draft.adminName.trim(), password: draft.password, confirmation: draft.confirmation, registrationEnabled: draft.registrationEnabled, registrationDefaultTier: draft.registrationDefaultTier, commissionEnabled: draft.commissionEnabled, referralRewardEnabled: draft.referralRewardEnabled, referralRewardAmount, cryptoEnabled: draft.cryptoEnabled, onlinePaymentLinkEnabled: draft.onlinePaymentLinkEnabled, mailSettings })
     modal.value = false; draft.password = ''; draft.confirmation = ''; draft.smtpPassword = ''
     await load(); emit('saved')
   } catch (e) {
     if (e instanceof ApiRequestError && ['INVALID_MERCHANT_EMAIL_SETTINGS', 'MERCHANT_EMAIL_REQUIRED'].includes(e.code)) mailExpanded.value = true
     error.value = e instanceof ApiRequestError && e.code === 'COMMISSION_CLOSE_BLOCKED'
       ? t('仍有未结佣金或待审核订单，请先结清佣金并处理相关订单后再关闭。')
-      : message(e)
+      : e instanceof ApiRequestError && e.code === 'INVALID_REFERRAL_REWARD_AMOUNT'
+        ? t('抵扣金金额须为非负金额、最多两位小数，开启时须大于 0。')
+        : message(e)
   } finally { saving.value = false }
 }
 async function testEmail() {
@@ -150,8 +154,8 @@ onMounted(() => load())
       <div class="card-head"><button class="btn platform-primary-button" :disabled="loading" @click="open()">{{ t('新增商户') }}</button><button class="btn btn-outline" :disabled="loading" @click="load()">{{ t('刷新') }}</button></div>
       <div class="card-body table-wrap" :aria-busy="loading">
         <p v-if="loading">{{ t('加载中…') }}</p>
-        <table v-else class="admin-table"><thead><tr><th>{{ t('商城 Logo') }}</th><th>{{ t('商户编号') }}</th><th>{{ t('商户名称') }}</th><th>{{ t('状态') }}</th><th>{{ t('买家注册') }}</th><th>{{ t('新注册等级') }}</th><th>{{ t('佣金机制') }}</th><th>{{ t('等级运费 / 免邮门槛') }}</th><th>{{ t('操作') }}</th></tr></thead>
-          <tbody><tr v-for="item in result.items" :key="item.id"><td><span class="merchant-list-logo"><img :src="item.logoUrl || '/dailyactivity-logo.svg'" :alt="item.name"></span></td><td>{{ item.code }}</td><td>{{ item.name }}<small class="merchant-domain">{{ item.domain }}</small></td><td>{{ t(item.active ? '启用' : '停用') }}</td><td>{{ t(item.registrationEnabled ? '开放' : '未开放') }}</td><td>{{ item.registrationDefaultTier }}</td><td>{{ t(item.commissionEnabled ? '开启' : '关闭') }}</td><td><span v-for="tier in shippingTiers" :key="tier">{{ tier.toUpperCase() }} USD {{ item.shippingFees[tier] }}<template v-if="item.freeShippingThresholds?.[tier] != null"> · {{ t('满 {0} 免邮', [item.freeShippingThresholds[tier]]) }}</template><br></span></td><td><button class="link-button" @click="open(item)">{{ t('编辑') }}</button></td></tr><tr v-if="!result.items.length"><td colspan="9">{{ t('暂无商户') }}</td></tr></tbody>
+        <table v-else class="admin-table"><thead><tr><th>{{ t('商城 Logo') }}</th><th>{{ t('商户编号') }}</th><th>{{ t('商户名称') }}</th><th>{{ t('状态') }}</th><th>{{ t('买家注册') }}</th><th>{{ t('新注册等级') }}</th><th>{{ t('佣金机制') }}</th><th>{{ t('抵扣金') }}</th><th>{{ t('等级运费 / 免邮门槛') }}</th><th>{{ t('操作') }}</th></tr></thead>
+          <tbody><tr v-for="item in result.items" :key="item.id"><td><span class="merchant-list-logo"><img :src="item.logoUrl || '/dailyactivity-logo.svg'" :alt="item.name"></span></td><td>{{ item.code }}</td><td>{{ item.name }}<small class="merchant-domain">{{ item.domain }}</small></td><td>{{ t(item.active ? '启用' : '停用') }}</td><td>{{ t(item.registrationEnabled ? '开放' : '未开放') }}</td><td>{{ item.registrationDefaultTier }}</td><td>{{ t(item.commissionEnabled ? '开启' : '关闭') }}</td><td>{{ item.referralRewardEnabled ? `${t('开启')} · USD ${item.referralRewardAmount}` : t('关闭') }}</td><td><span v-for="tier in shippingTiers" :key="tier">{{ tier.toUpperCase() }} USD {{ item.shippingFees[tier] }}<template v-if="item.freeShippingThresholds?.[tier] != null"> · {{ t('满 {0} 免邮', [item.freeShippingThresholds[tier]]) }}</template><br></span></td><td><button class="link-button" @click="open(item)">{{ t('编辑') }}</button></td></tr><tr v-if="!result.items.length"><td colspan="10">{{ t('暂无商户') }}</td></tr></tbody>
         </table>
       </div>
       <div v-if="result.total" class="admin-pagination">
@@ -225,6 +229,11 @@ onMounted(() => load())
                   <div><strong>{{ t('佣金机制') }}</strong></div>
                   <label class="checkbox-field"><input v-model="draft.commissionEnabled" type="checkbox">{{ t('启用佣金') }}</label>
                 </div>
+                <div class="merchant-setting-row merchant-commission-setting">
+                  <div><strong>{{ t('邀请注册抵扣金') }}</strong><small>{{ t('每邀请 1 位同商户客户成功注册，邀请人可获得抵扣金；抵扣金与比例佣金独立，可叠加。') }}</small></div>
+                  <label class="checkbox-field"><input v-model="draft.referralRewardEnabled" type="checkbox">{{ t('启用邀请注册抵扣金') }}</label>
+                </div>
+                <label class="form-group">{{ t('每邀请 1 人抵扣金金额 (USD)') }}<input v-model="draft.referralRewardAmount" type="number" min="0" step="0.01" :required="draft.referralRewardEnabled"><small>{{ t('抵扣金仅可用于当前商户订单抵扣，不可提现、转账或跨商户使用；开启时金额须大于 0。') }}</small></label>
               </div>
             </section>
 
@@ -253,6 +262,7 @@ onMounted(() => load())
                 </div>
                 <template v-else>
                   <div v-if="editing.administrator" class="merchant-admin-identity"><span>{{ t('初始管理员账号') }}</span><strong>{{ editing.administrator.account }}</strong><small>{{ editing.administrator.name }}</small></div>
+                  <p v-if="!editing.administrator" class="field-error" role="alert">{{ t('初始管理员不存在，无法重置密码。') }}</p>
                   <div class="form-grid">
                     <label class="form-group">{{ t('管理员新密码') }}<input v-model="draft.password" type="password" minlength="12" maxlength="64" autocomplete="new-password" :disabled="!editing.administrator" :required="!!draft.confirmation" :placeholder="t('留空则保持原密码')"></label>
                     <label class="form-group">{{ t('确认新密码') }}<input v-model="draft.confirmation" type="password" minlength="12" maxlength="64" autocomplete="new-password" :disabled="!editing.administrator" :required="!!draft.password"></label>
@@ -269,7 +279,7 @@ onMounted(() => load())
                   <label class="checkbox-field"><input v-model="draft.registrationEnabled" type="checkbox" @change="registrationChanged">{{ t('开放注册') }}</label>
                 </div>
                 <label class="form-group">{{ t('新注册客户默认价格等级') }}<select v-model="draft.registrationDefaultTier"><option v-for="tier in registrationTiers" :key="tier" :value="tier">{{ tier }}</option></select></label>
-                <p class="merchant-mail-test-hint">{{ t('该等级用于自助注册客户；邀请码选填，填写有效邀请码后会建立推荐关系并默认设置 7% 佣金率，不改变等级。') }}</p>
+                <p class="merchant-mail-test-hint">{{ t('该等级用于自助注册客户；邀请码选填，填写有效邀请码后会建立推荐关系并默认设置 0% 佣金率，不改变等级。') }}</p>
                 <details class="merchant-mail-settings" :open="mailExpanded" @toggle="toggleMail">
                   <summary><span>{{ t('邮件发送设置') }}</span><small>{{ editing?.mailSettings?.passwordConfigured ? t('已保存配置') : t('尚未配置') }}</small></summary>
                   <div class="merchant-mail-body">

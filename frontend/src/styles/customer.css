@@ -292,6 +292,7 @@
 .step-item { display: inline-flex; flex-direction: column; align-items: center; gap: 7px; border: 0; background: transparent; color: var(--color-muted); font-size: 12px; }
 .step-item.active, .step-item.complete { color: var(--color-primary); }
 .step-num { display: grid; width: 30px; height: 30px; place-items: center; border: 1px solid var(--color-line-strong); border-radius: 50%; font-weight: 700; }
+.step-num .step-check { display: block; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 2.5; }
 .step-item.active .step-num { border-color: var(--color-primary); background: var(--color-primary); color: var(--color-surface); }
 .step-item.complete .step-num { border-color: var(--color-accent-strong); color: var(--color-accent-strong); }
 .step-line { height: 1px; background: var(--color-line); }
@@ -527,8 +528,9 @@
 .demo-customer-shell .checkout-order-stage .page-wrap > .cart-card { order: 1; }
 .demo-customer-shell .checkout-order-stage .page-wrap > #confirmPanel { order: 2; }
 .demo-customer-shell .checkout-order-stage .page-wrap > #totalsBlock { order: 3; }
-.demo-customer-shell .checkout-order-stage .page-wrap > .order-note-panel { order: 4; }
-.demo-customer-shell .checkout-order-stage .page-wrap > .checkout-actions { order: 5; }
+.demo-customer-shell .checkout-order-stage .page-wrap > .reward-checkout-panel { order: 4; }
+.demo-customer-shell .checkout-order-stage .page-wrap > .order-note-panel { order: 5; }
+.demo-customer-shell .checkout-order-stage .page-wrap > .checkout-actions { order: 6; }
 .demo-customer-shell .checkout-payment-stage .page-wrap > #totalsBlock { order: 1; }
 .demo-customer-shell .checkout-payment-stage .page-wrap > .payment-step-panel { order: 2; }
 .demo-customer-shell .checkout-container .page-wrap > * { margin-right: 30px; margin-left: 30px; }

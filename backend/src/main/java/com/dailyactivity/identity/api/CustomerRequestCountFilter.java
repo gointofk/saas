@@ -1,6 +1,7 @@
 package com.dailyactivity.identity.api;
 
 import com.dailyactivity.auth.api.AuthFilter;
+import com.dailyactivity.auth.api.TrustedClientIpResolver;
 import com.dailyactivity.auth.domain.Principal;
 import com.dailyactivity.identity.application.CustomerAccessCounter;
 import jakarta.servlet.FilterChain;
@@ -22,9 +23,11 @@ import java.io.IOException;
 @Order(Ordered.HIGHEST_PRECEDENCE + 10)
 public class CustomerRequestCountFilter extends OncePerRequestFilter {
     private final CustomerAccessCounter counter;
+    private final TrustedClientIpResolver clientIps;
 
-    public CustomerRequestCountFilter(CustomerAccessCounter counter) {
+    public CustomerRequestCountFilter(CustomerAccessCounter counter, TrustedClientIpResolver clientIps) {
         this.counter = counter;
+        this.clientIps = clientIps;
     }
 
     @Override
@@ -34,7 +37,8 @@ public class CustomerRequestCountFilter extends OncePerRequestFilter {
             chain.doFilter(request, response);
         } finally {
             Object value = request.getAttribute(AuthFilter.PRINCIPAL_ATTRIBUTE);
-            if (value instanceof Principal principal && principal.customer()) counter.record(principal.userId());
+            if (value instanceof Principal principal && principal.customer())
+                counter.record(principal.userId(), clientIps.resolve(request));
         }
     }
 }

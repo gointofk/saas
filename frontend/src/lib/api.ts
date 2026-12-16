@@ -1,4 +1,5 @@
 import type { QuantityPriceBand } from './quantity-pricing'
+import type { CreditLedgerEntry, ReferralRewardRecord, ReferralRewardSummary } from '../types/customer'
 import { invalidateSellerSession, type SellerIdentity } from './seller-sessions'
 const CUSTOMER_TOKEN = 'dailyactivity.customer.token'
 const ADMIN_TOKEN = 'dailyactivity.admin.token'
@@ -64,6 +65,7 @@ export type PaymentOrder = {
   total: number | string
   paidAmount: number | string
   remainingAmount: number | string
+  creditAmount?: number | string
   updatedAt: string
   paymentLinkRequested?: boolean
   pendingPaymentSubmission?: PaymentSubmission
@@ -120,6 +122,8 @@ export type AuditEditableOrder = {
   subtotal: string | number
   discountAmount: string | number
   grossTotal: string | number
+  creditAmount?: string | number
+  preCreditTotal?: string | number
   total: string | number
   items: AuditOrderItem[]
   allowedActions: string[]
@@ -347,7 +351,8 @@ export type AdminCustomer = {
   referrerId?: number | null; commissionRate?: number | string | null
   customerType: 'partner' | 'regular'; priceTier: 'V1' | 'V2' | 'V3' | 'V4' | 'V5' | 'V6'
   active: boolean; orderCount: number; referralCount?: number
-  unpaidCount: number; lastLogin: string | null; requestCount?: number; createdAt: string
+  unpaidCount: number; creditBalance?: number | string; lastLogin: string | null
+  lastVisitIp?: string | null; requestCount?: number; createdAt: string
 }
 
 export type MerchantMailSettings = {
@@ -365,6 +370,7 @@ export type MerchantIdentity = {
   id: number; code: string; name: string; active: boolean
   updatedAt: string; domain: string; logoUrl: string; theme: string
   registrationEnabled: boolean; commissionEnabled: boolean
+  referralRewardEnabled: boolean; referralRewardAmount: number | string
   cryptoEnabled: boolean; onlinePaymentLinkEnabled: boolean
 }
 export type MerchantAdministrator = { id: number; account: string; name: string; active: boolean }
@@ -374,6 +380,7 @@ export type MerchantCreate = {
   code: string; name: string; shippingFees: MerchantShippingFees; freeShippingThresholds: MerchantFreeShippingThresholds; domain: string; logoUrl: string; theme: string
   adminAccount: string; adminName: string; password: string; confirmation: string
   registrationEnabled: boolean; registrationDefaultTier: MerchantPricingTier; commissionEnabled: boolean
+  referralRewardEnabled: boolean; referralRewardAmount: number | string
   cryptoEnabled: boolean; onlinePaymentLinkEnabled: boolean
   whatsappNumber: string; telegramUrl: string
   mailSettings: MerchantMailSettingsInput | null
@@ -383,6 +390,75 @@ export const customerRegistrationApi = {
   register: (body: { email: string; name: string; password: string; confirmation: string; verificationCode: string; inviteCode?: string }) =>
     request<{ registered: boolean }>('/customer/auth/register', { method: 'POST', body: JSON.stringify(body) }, 'customer', { token: null, clearOnUnauthorized: false }),
 }
+export type ReferralRewardPage = { items: ReferralRewardRecord[]; page: number; total: number; totalPages: number }
+export type CreditLedgerPage = { items: CreditLedgerEntry[]; page: number; total: number; totalPages: number }
+export type AdminReferralRewardRecord = ReferralRewardRecord & {
+  referrerCode: string
+  referrerEmail: string
+  referredLastVisitIp?: string | null
+  referredLastVisitAt?: string | null
+}
+export type AdminReferralRewardPage = { items: AdminReferralRewardRecord[]; page: number; total: number; totalPages: number }
+export type AdminCreditRewardRecord = AdminReferralRewardRecord
+export type AdminCreditLedgerEntry = CreditLedgerEntry & {
+  customerId: number
+  customerName: string
+  customerCode: string
+  customerEmail: string
+}
+export type AdminCreditRewardPage = { items: AdminCreditRewardRecord[]; page: number; total: number; totalPages: number }
+export type AdminCreditLedgerPage = { items: AdminCreditLedgerEntry[]; page: number; total: number; totalPages: number }
+export type AdminCreditRecordQuery = { q?: string; status?: string; from?: string; to?: string; page?: number }
+export type AdminCreditLedgerQuery = { entryType?: string; q?: string; from?: string; to?: string; page?: number }
+
+function creditQueryString(values: Record<string, string | number | undefined>) {
+  const params = new URLSearchParams()
+  for (const [key, value] of Object.entries(values)) {
+    if (value === undefined || value === '') continue
+    params.set(key, String(value))
+  }
+  return params.toString()
+}
+
+export const adminCreditApi = {
+  records: (query: AdminCreditRecordQuery = {}) => request<AdminCreditRewardPage>(
+    `/admin/credits/records?${creditQueryString({
+      q: query.q?.trim(),
+      status: query.status,
+      from: query.from,
+      to: query.to,
+      page: query.page || 1,
+    })}`,
+    {},
+    'admin',
+  ),
+  ledger: (query: AdminCreditLedgerQuery = {}) => request<AdminCreditLedgerPage>(
+    `/admin/credits/ledger?${creditQueryString({
+      entryType: query.entryType,
+      q: query.q?.trim(),
+      from: query.from,
+      to: query.to,
+      page: query.page || 1,
+    })}`,
+    {},
+    'admin',
+  ),
+  withdraw: (rewardId: number) => request<AdminCreditRewardRecord>(
+    `/admin/credits/records/${rewardId}/withdraw`,
+    { method: 'POST' },
+    'admin',
+  ),
+}
+
+export const referralRewardApi = {
+  customerSummary: () => request<ReferralRewardSummary>('/customer/referral-rewards/summary'),
+  customerRecords: (page = 1) => request<ReferralRewardPage>(`/customer/referral-rewards?page=${page}`),
+  customerLedger: (page = 1) => request<CreditLedgerPage>(`/customer/credit-ledger?page=${page}`),
+  adminSummary: (customerId: number) => request<ReferralRewardSummary>(`/admin/customers/${customerId}/referral-rewards`, {}, 'admin'),
+  adminRecords: (customerId: number, page = 1) => request<AdminReferralRewardPage>(`/admin/customers/${customerId}/referral-rewards/records?page=${page}`, {}, 'admin'),
+  adminLedger: (customerId: number, page = 1) => request<CreditLedgerPage>(`/admin/customers/${customerId}/credit-ledger?page=${page}`, {}, 'admin'),
+  clear: (customerId: number, reason: string) => request<ReferralRewardSummary>(`/admin/customers/${customerId}/referral-rewards/clear`, { method: 'POST', body: JSON.stringify({ reason }) }, 'admin'),
+}
 export const merchantApi = {
   page: (page: number) => request<MerchantPage>(`/platform/merchants?page=${page}`, {}, 'platform'),
   create: (body: MerchantCreate) => request<Merchant>('/platform/merchants', { method: 'POST', body: JSON.stringify(body) }, 'platform'),
@@ -390,7 +466,7 @@ export const merchantApi = {
     const form = new FormData(); form.append('file', file)
     return request<{ logoUrl: string }>('/platform/merchant-logos', { method: 'POST', body: form }, 'platform')
   },
-  update: (id: number, body: { name: string; active: boolean; shippingFees: MerchantShippingFees; freeShippingThresholds: MerchantFreeShippingThresholds; expectedUpdatedAt: string; domain: string; logoUrl: string; theme: string; registrationEnabled: boolean; registrationDefaultTier: MerchantPricingTier; commissionEnabled: boolean; cryptoEnabled: boolean; onlinePaymentLinkEnabled: boolean; whatsappNumber: string; telegramUrl: string; mailSettings: MerchantMailSettingsInput | null; password?: string; confirmation?: string }) =>
+  update: (id: number, body: { name: string; active: boolean; shippingFees: MerchantShippingFees; freeShippingThresholds: MerchantFreeShippingThresholds; expectedUpdatedAt: string; domain: string; logoUrl: string; theme: string; registrationEnabled: boolean; registrationDefaultTier: MerchantPricingTier; commissionEnabled: boolean; referralRewardEnabled: boolean; referralRewardAmount: number | string; cryptoEnabled: boolean; onlinePaymentLinkEnabled: boolean; whatsappNumber: string; telegramUrl: string; mailSettings: MerchantMailSettingsInput | null; password?: string; confirmation?: string }) =>
     request<Merchant>(`/platform/merchants/${id}`, { method: 'PUT', body: JSON.stringify(body) }, 'platform'),
   testEmail: (id: number, recipient: string) => request<void>(`/platform/merchants/${id}/email-settings/test`, { method: 'POST', body: JSON.stringify({ recipient }) }, 'platform'),
 }

@@ -1,5 +1,6 @@
 package com.dailyactivity.identity.application;
 
+import com.dailyactivity.identity.domain.port.CustomerRepository;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -35,7 +36,7 @@ public class CustomerAccessCounter {
     private final AtomicInteger pendingWindowCount = new AtomicInteger();
 
     private volatile long activeHour;
-    private volatile ConcurrentHashMap<Long, LongAdder> activeCounts = new ConcurrentHashMap<>();
+    private volatile ConcurrentHashMap<Long, Access> activeAccesses = new ConcurrentHashMap<>();
 
     @Autowired
     public CustomerAccessCounter(CustomerAccessSyncService syncService) {
@@ -48,11 +49,14 @@ public class CustomerAccessCounter {
         this.activeHour = currentHour();
     }
 
-    public void record(long customerId) {
+    public void record(long customerId, String clientIp) {
         if (customerId < 1) return;
         long hour = currentHour();
         if (hour != activeHour) rotate(hour);
-        activeCounts.computeIfAbsent(customerId, ignored -> new LongAdder()).increment();
+        Access access = activeAccesses.computeIfAbsent(customerId, ignored -> new Access());
+        access.count.increment();
+        if (clientIp != null && !clientIp.isBlank()) access.recordVisit(
+                new CustomerRepository.Visit(clientIp.trim(), clock.instant()));
     }
 
     @Scheduled(cron = "0 5 * * * *", zone = "UTC")
@@ -62,7 +66,7 @@ public class CustomerAccessCounter {
         while ((window = completedWindows.poll()) != null) {
             pendingWindowCount.decrementAndGet();
             try {
-                syncService.sync(window.date(), window.startedAt(), window.snapshot());
+                syncService.sync(window.date(), window.startedAt(), window.snapshotCounts(), window.snapshotVisits());
             } catch (RuntimeException exception) {
                 enqueue(window);
                 log.error("Failed to sync buyer access counts for {}", window.startedAt(), exception);
@@ -74,10 +78,10 @@ public class CustomerAccessCounter {
     private void rotate(long hour) {
         synchronized (rotationLock) {
             if (hour == activeHour) return;
-            ConcurrentHashMap<Long, LongAdder> counts = activeCounts;
-            if (!counts.isEmpty()) enqueue(new Window(activeHour, counts));
+            ConcurrentHashMap<Long, Access> accesses = activeAccesses;
+            if (!accesses.isEmpty()) enqueue(new Window(activeHour, accesses));
             activeHour = hour;
-            activeCounts = new ConcurrentHashMap<>();
+            activeAccesses = new ConcurrentHashMap<>();
         }
     }
 
@@ -94,7 +98,7 @@ public class CustomerAccessCounter {
         return Math.floorDiv(clock.millis(), HOUR_MILLIS);
     }
 
-    private record Window(long hour, ConcurrentHashMap<Long, LongAdder> counts) {
+    private record Window(long hour, ConcurrentHashMap<Long, Access> accesses) {
         Instant startedAt() {
             return Instant.ofEpochMilli(hour * HOUR_MILLIS);
         }
@@ -103,13 +107,37 @@ public class CustomerAccessCounter {
             return startedAt().atZone(ZoneOffset.UTC).toLocalDate();
         }
 
-        Map<Long, Long> snapshot() {
+        Map<Long, Long> snapshotCounts() {
             Map<Long, Long> result = new LinkedHashMap<>();
-            counts.forEach((customerId, count) -> {
-                long value = count.sum();
+            accesses.forEach((customerId, access) -> {
+                long value = access.count.sum();
                 if (value > 0) result.put(customerId, value);
             });
             return result;
+        }
+
+        Map<Long, CustomerRepository.Visit> snapshotVisits() {
+            Map<Long, CustomerRepository.Visit> result = new LinkedHashMap<>();
+            accesses.forEach((customerId, access) -> {
+                CustomerRepository.Visit visit = access.latestVisit();
+                if (access.count.sum() > 0 && visit != null) result.put(customerId, visit);
+            });
+            return result;
+        }
+    }
+
+    private static final class Access {
+        private final LongAdder count = new LongAdder();
+        private CustomerRepository.Visit latestVisit;
+
+        private synchronized void recordVisit(CustomerRepository.Visit visit) {
+            if (latestVisit == null || !visit.visitedAt().isBefore(latestVisit.visitedAt())) {
+                latestVisit = visit;
+            }
+        }
+
+        private synchronized CustomerRepository.Visit latestVisit() {
+            return latestVisit;
         }
     }
 }

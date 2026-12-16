@@ -36,16 +36,24 @@ public class JdbcCustomerRepository implements CustomerRepository {
                 + "(SELECT COALESCE(SUM(o.total_amount),0) FROM sales_order o WHERE o.customer_id=u.id AND o.order_status<>'cancelled') total_amount,"
                 + "(SELECT COUNT(*) FROM sales_order o WHERE o.customer_id=u.id AND o.order_status<>'cancelled' AND o.payment_status IN ('unpaid','pending_verification','partially_paid')) unpaid_count,"
                 + "(SELECT COALESCE(SUM(o.total_amount-COALESCE((SELECT SUM(pr.received_amount) FROM payment_receipt pr WHERE pr.order_id=o.id),0)),0) FROM sales_order o WHERE o.customer_id=u.id AND o.order_status<>'cancelled' AND o.payment_status IN ('unpaid','pending_verification','partially_paid')) unpaid_amount,"
-                + "u.last_login_at,u.daily_request_count,u.request_count_date,u.created_at";
+                + creditBalanceExpression() + " credit_balance,"
+                + "u.last_login_at,u.last_visit_ip,u.daily_request_count,u.request_count_date,u.created_at";
+    }
+
+    private String creditBalanceExpression() {
+        return "COALESCE((SELECT ca.available_balance FROM customer_credit_account ca "
+                + "WHERE ca.merchant_id=u.merchant_id AND ca.customer_id=u.id),0.00)";
     }
 
     @Override
     public List<Customer> page(long merchantId, String q, String customerType, boolean unpaidOnly,
                                String sortBy, String sortDirection, int page) {
         String direction = "asc".equals(sortDirection) ? "ASC" : "DESC";
-        String order = "lastLogin".equals(sortBy)
-                ? " ORDER BY (u.last_login_at IS NULL) ASC,u.last_login_at " + direction + ",u.id " + direction
-                : " ORDER BY u.created_at " + direction + ",u.id " + direction;
+        String order = switch (sortBy) {
+            case "lastLogin" -> " ORDER BY (u.last_login_at IS NULL) ASC,u.last_login_at " + direction + ",u.id " + direction;
+            case "creditBalance" -> " ORDER BY " + creditBalanceExpression() + " " + direction + ",u.id " + direction;
+            default -> " ORDER BY u.created_at " + direction + ",u.id " + direction;
+        };
         return jdbc.query(select() + filter(q, customerType, unpaidOnly) + order + " LIMIT 10 OFFSET :offset", params(q, customerType).addValue("merchantId", merchantId).addValue("offset", (page - 1) * 10), (rs, row) -> customer(rs));
     }
 
@@ -142,18 +150,37 @@ public class JdbcCustomerRepository implements CustomerRepository {
     }
 
     @Override
-    public void addDailyRequestCounts(LocalDate requestDate, Instant accessedAt, Map<Long, Long> counts) {
+    public int softDelete(long merchantId, List<Long> ids, long actor) {
+        if (ids == null || ids.isEmpty()) return 0;
+        return jdbc.update("UPDATE `user` SET deleted=id,active=0,auth_version=auth_version+1,"
+                        + "updated_at=UTC_TIMESTAMP(6),updated_by_user_id=:actor,updated_by_type='seller' "
+                        + "WHERE merchant_id=:merchantId AND deleted=0 AND id IN (:ids)",
+                new MapSqlParameterSource().addValue("merchantId", merchantId).addValue("ids", ids)
+                        .addValue("actor", actor));
+    }
+
+    @Override
+    public void addDailyRequestCounts(LocalDate requestDate, Instant accessedAt, Map<Long, Long> counts,
+                                      Map<Long, Visit> latestVisits) {
         if (counts == null || counts.isEmpty()) return;
         org.springframework.jdbc.core.namedparam.SqlParameterSource[] batch = counts.entrySet().stream()
                 .filter(entry -> entry.getKey() != null && entry.getKey() > 0 && entry.getValue() != null && entry.getValue() > 0)
-                .map(entry -> new MapSqlParameterSource()
-                        .addValue("customerId", entry.getKey())
-                        .addValue("requestCount", entry.getValue())
-                        .addValue("requestDate", java.sql.Date.valueOf(requestDate))
-                        .addValue("accessedAt", Timestamp.from(accessedAt)))
+                .map(entry -> {
+                    Visit visit = latestVisits == null ? null : latestVisits.get(entry.getKey());
+                    return new MapSqlParameterSource()
+                            .addValue("customerId", entry.getKey())
+                            .addValue("requestCount", entry.getValue())
+                            .addValue("requestDate", java.sql.Date.valueOf(requestDate))
+                            .addValue("accessedAt", Timestamp.from(accessedAt))
+                            .addValue("lastVisitIp", visit == null ? null : visit.clientIp())
+                            .addValue("lastVisitAt", visit == null || visit.visitedAt() == null
+                                    ? null : Timestamp.from(visit.visitedAt()));
+                })
                 .toArray(org.springframework.jdbc.core.namedparam.SqlParameterSource[]::new);
         if (batch.length == 0) return;
-        jdbc.batchUpdate("UPDATE `user` SET daily_request_count=CASE WHEN request_count_date=:requestDate THEN daily_request_count+:requestCount ELSE :requestCount END,"
+        jdbc.batchUpdate("UPDATE `user` SET "
+                        + "last_visit_ip=CASE WHEN :lastVisitIp IS NOT NULL AND (last_login_at IS NULL OR :lastVisitAt IS NULL OR last_login_at<=:lastVisitAt) THEN :lastVisitIp ELSE last_visit_ip END,"
+                        + "daily_request_count=CASE WHEN request_count_date=:requestDate THEN daily_request_count+:requestCount ELSE :requestCount END,"
                         + "request_count_date=:requestDate,"
                         + "last_login_at=CASE WHEN last_login_at IS NULL OR last_login_at<:accessedAt THEN :accessedAt ELSE last_login_at END,"
                         + "updated_at=UTC_TIMESTAMP(6) WHERE id=:customerId AND deleted=0",
@@ -246,6 +273,7 @@ public class JdbcCustomerRepository implements CustomerRepository {
                 r.getLong("referral_count"), r.getBigDecimal("total_amount"), r.getLong("unpaid_count"),
                 r.getBigDecimal("unpaid_amount"), lastLogin == null ? null : lastLogin.toInstant(),
                 created == null ? null : created.toInstant(), r.getString("referrer_name"),
-                r.getLong("daily_request_count"), requestCountDate == null ? null : requestCountDate.toLocalDate());
+                r.getLong("daily_request_count"), requestCountDate == null ? null : requestCountDate.toLocalDate(),
+                r.getBigDecimal("credit_balance"), r.getString("last_visit_ip"));
     }
 }

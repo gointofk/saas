@@ -32,7 +32,10 @@ public interface CustomerRepository {
 
     void setPassword(long merchantId, long id, String passwordHash, long actorId);
 
-    void addDailyRequestCounts(LocalDate requestDate, Instant accessedAt, Map<Long, Long> counts);
+    int softDelete(long merchantId, List<Long> ids, long actorId);
+
+    void addDailyRequestCounts(LocalDate requestDate, Instant accessedAt, Map<Long, Long> counts,
+                               Map<Long, Visit> latestVisits);
 
     List<Customer> directReferrals(long merchantId, long referrerId);
 
@@ -44,17 +47,31 @@ public interface CustomerRepository {
 
     ReferralSummary referralSummary(long merchantId, long referrerId);
 
+    record Visit(String clientIp, Instant visitedAt) {
+    }
+
     record Customer(long id, String code, String name, String email, String customerType, String priceTier,
                     boolean active, Long referrerId, BigDecimal commissionRate, long orderCount,
                     long referralCount, BigDecimal totalAmount, long unpaidCount, BigDecimal unpaidAmount,
                     Instant lastLoginAt, Instant createdAt, String referrerName, long dailyRequestCount,
-                    LocalDate requestCountDate) {
+                    LocalDate requestCountDate, BigDecimal creditBalance, String lastVisitIp) {
+        public Customer(long id, String code, String name, String email, String customerType, String priceTier,
+                        boolean active, Long referrerId, BigDecimal commissionRate, long orderCount,
+                        long referralCount, BigDecimal totalAmount, long unpaidCount, BigDecimal unpaidAmount,
+                        Instant lastLoginAt, Instant createdAt, String referrerName, long dailyRequestCount,
+                        LocalDate requestCountDate) {
+            this(id, code, name, email, customerType, priceTier, active, referrerId, commissionRate, orderCount,
+                    referralCount, totalAmount, unpaidCount, unpaidAmount, lastLoginAt, createdAt, referrerName,
+                    dailyRequestCount, requestCountDate, BigDecimal.ZERO, null);
+        }
+
         public Customer(long id, String code, String name, String email, String customerType, String priceTier,
                         boolean active, Long referrerId, BigDecimal commissionRate, long orderCount,
                         long referralCount, BigDecimal totalAmount, long unpaidCount, BigDecimal unpaidAmount,
                         Instant lastLoginAt, Instant createdAt, String referrerName) {
             this(id, code, name, email, customerType, priceTier, active, referrerId, commissionRate, orderCount,
-                    referralCount, totalAmount, unpaidCount, unpaidAmount, lastLoginAt, createdAt, referrerName, 0, null);
+                    referralCount, totalAmount, unpaidCount, unpaidAmount, lastLoginAt, createdAt, referrerName,
+                    0, null, BigDecimal.ZERO, null);
         }
 
         public Customer(long id, String code, String name, String email, String customerType, String priceTier,
@@ -62,7 +79,8 @@ public interface CustomerRepository {
                         long referralCount, BigDecimal totalAmount, long unpaidCount, BigDecimal unpaidAmount,
                         Instant lastLoginAt, Instant createdAt) {
             this(id, code, name, email, customerType, priceTier, active, referrerId, commissionRate, orderCount,
-                    referralCount, totalAmount, unpaidCount, unpaidAmount, lastLoginAt, createdAt, null);
+                    referralCount, totalAmount, unpaidCount, unpaidAmount, lastLoginAt, createdAt, null,
+                    0, null, BigDecimal.ZERO, null);
         }
     }
 

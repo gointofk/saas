@@ -61,7 +61,7 @@ public final class PrdTestFixture {
                 merchantId, sellerAccount, "Test Admin", PasswordHasher.hash(SELLER_PASSWORD));
         long sellerId = jdbc.queryForObject("SELECT id FROM seller WHERE account=?", Long.class, sellerAccount);
         insertPermissions(jdbc, sellerId, sellerId,
-                List.of("order_audit", "orders", "commissions", "bills", "customers", "products", "certificates", "categories", "payment_channels", "members"));
+                List.of("order_audit", "orders", "commissions", "bills", "credits", "customers", "products", "certificates", "categories", "payment_channels", "members"));
 
         jdbc.update("INSERT INTO `user`(merchant_id,email,name,password_hash,code,customer_type,price_tier,active,auth_version,created_by_user_id,updated_by_user_id) "
                         + "VALUES(?,?,?,?,?,?,'V1',1,0,?,?)",

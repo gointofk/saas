@@ -36,6 +36,7 @@ const emit = defineEmits<{ navigate: [page: string] }>()
           <template v-else-if="item.key === 'orders'"><path d="M7 3.75h7l4 4v12.5H7z" /><path d="M14 3.75v4h4M10 12h5M10 15.5h5" /></template>
           <template v-else-if="item.key === 'commissions'"><circle cx="12" cy="12" r="8.25" /><path d="M15.5 8.5 8.5 15.5M9 8.5h.01M15 15.5h.01" /></template>
           <template v-else-if="item.key === 'billing'"><path d="M6.5 3.75h8l3 3v13.5h-11z" /><path d="M14.5 3.75v3h3M9.5 11h5M9.5 14h5M9.5 17h3" /></template>
+          <template v-else-if="item.key === 'credits'"><circle cx="12" cy="12" r="8.25" /><path d="M12 7.25v9.5M14.5 9.25c-.55-.65-1.45-1-2.5-1-1.5 0-2.5.7-2.5 1.75s1 1.55 2.5 1.8 2.5.8 2.5 1.9-1 1.8-2.5 1.8c-1.1 0-1.95-.35-2.5-1" /></template>
           <template v-else-if="item.key === 'products'"><path d="m12 3.75 8 4.5v7.5l-8 4.5-8-4.5v-7.5z" /><path d="m4.5 8.5 7.5 4.25 7.5-4.25M12 12.75v7" /></template>
           <template v-else-if="item.key === 'coas'"><path d="M6.5 3.75h8l3 3v13.5h-11z" /><path d="M14.5 3.75v3h3M9.5 11h5M9.5 14h2M9.5 17l1.5 1.5 3-3" /></template>
           <template v-else-if="item.key === 'users'"><circle cx="9" cy="8" r="3" /><path d="M3.75 19c.45-3.1 2.2-4.75 5.25-4.75s4.8 1.65 5.25 4.75M16 5.5a3 3 0 0 1 0 5.75M17 14.5c1.9.65 2.95 2.15 3.25 4.5" /></template>

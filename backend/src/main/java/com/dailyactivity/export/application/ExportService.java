@@ -21,7 +21,7 @@ import java.util.Set;
 
 @Service
 public class ExportService {
-    private static final List<String> ORDER_COLUMNS = List.of("订单号", "下单时间", "下单客户", "邮箱", "商品总价", "运费", "优惠额", "订单总额", "支付状态", "订单状态", "运单号", "买家备注", "累计已收", "剩余待收", "包裹数");
+    private static final List<String> ORDER_COLUMNS = List.of("订单号", "下单时间", "下单客户", "邮箱", "商品总价", "运费", "优惠额", "订单总额", "支付状态", "订单状态", "运单号", "买家备注", "累计已收", "剩余待收", "包裹数", "邀请奖励抵扣");
     private static final List<String> COMMISSION_COLUMNS = List.of("订单号", "结佣客户", "下单客户", "佣金基数", "锁定佣金率", "佣金额", "订单状态", "佣金状态", "下单时间");
     private static final List<String> BILL_COLUMNS = List.of("账单号", "类型", "方向", "订单日期", "订单号", "客户", "邮箱", "账单金额", "已收/已付金额", "账单状态", "订单状态", "剩余待收/待付");
     private final ExportRepository repository;
@@ -82,7 +82,7 @@ public class ExportService {
         for (Map<String, Object> row : rows) {
             List<Object> values;
             if ("orders".equals(type)) {
-                values = java.util.Arrays.asList(row.get("orderNo"), row.get("createdAt"), row.get("customerName"), row.get("email"), row.get("subtotal"), row.get("shippingFee"), row.get("discountAmount"), row.get("totalAmount"), row.get("paymentStatus"), row.get("orderStatus"), row.get("trackingNo"), row.get("buyerNote"), row.get("paidAmount"), row.get("remainingAmount"), row.get("parcelCount"));
+                values = java.util.Arrays.asList(row.get("orderNo"), row.get("createdAt"), row.get("customerName"), row.get("email"), row.get("subtotal"), row.get("shippingFee"), row.get("discountAmount"), row.get("totalAmount"), row.get("paymentStatus"), row.get("orderStatus"), row.get("trackingNo"), row.get("buyerNote"), row.get("paidAmount"), row.get("remainingAmount"), row.get("parcelCount"), row.get("creditAmount"));
             } else if ("commissions".equals(type)) {
                 values = java.util.Arrays.asList(row.get("orderNo"), row.get("referrer"), row.get("customer"), row.get("baseAmount"), row.get("rate"), row.get("commissionAmount"), row.get("orderStatus"), row.get("commissionStatus"), row.get("orderCreatedAt"));
             } else {

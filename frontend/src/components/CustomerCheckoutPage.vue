@@ -4,8 +4,8 @@ import AppModal from './AppModal.vue'
 import CustomerPaymentAmount from './CustomerPaymentAmount.vue'
 import CustomerPaymentMethodPicker from './CustomerPaymentMethodPicker.vue'
 import { request } from '../lib/api'
-import { paymentAmountWithRate, validPaymentAmount } from '../lib/payment-amount'
-import type { CustomerAddress, CustomerCart, CustomerCartItem, CustomerOrderQuote, CustomerPaymentChannel } from '../types/customer'
+import { amountFromCents, parseAmountCents, paymentAmountWithRate, validPaymentAmount } from '../lib/payment-amount'
+import type { CustomerAddress, CustomerCart, CustomerCartItem, CustomerOrderQuote, CustomerPaymentChannel, ReferralRewardSummary } from '../types/customer'
 
 const props = defineProps<{
   cart: CustomerCart
@@ -20,10 +20,15 @@ const props = defineProps<{
   orderSubtotal?: number | string
   orderShippingFee?: number | string
   orderDiscountAmount?: number | string
+  orderCreditAmount?: number | string
+  orderPreCreditTotal?: number | string
+  orderCreditAuditPending?: boolean
   orderPaidAmount?: number | string
   orderRemainingAmount?: number | string
   orderPaymentStatus?: string
   checkoutQuote?: CustomerOrderQuote | null
+  referralRewardSummary?: ReferralRewardSummary | null
+  useReferralReward: boolean
   paymentChannel: number | null
   cryptoEnabled: boolean
   onlinePaymentLinkEnabled: boolean
@@ -52,6 +57,7 @@ const emit = defineEmits<{
   'update:paymentMethod': [method: 'crypto' | 'link']
   'update:paymentAmount': [amount: string]
   'update:transactionNo': [transactionNo: string]
+  'update:useReferralReward': [value: boolean]
   'close-payment-success': []
   continue: []
   back: []
@@ -79,6 +85,43 @@ const displayItems = computed(() => {
 })
 const shippingPreview = computed(() => props.checkoutStep === 2 && props.checkoutQuote
   ? props.checkoutQuote : props.cart)
+const availableRewardCents = computed(() => parseAmountCents(props.referralRewardSummary?.availableBalance ?? 0) ?? 0n)
+const checkoutPreCreditCents = computed(() => {
+  if (props.checkoutStep === 3) {
+    const explicit = props.orderPreCreditTotal != null ? parseAmountCents(props.orderPreCreditTotal) : null
+    if (explicit !== null) return explicit
+    const subtotal = parseAmountCents(props.orderSubtotal ?? 0) ?? 0n
+    const shipping = parseAmountCents(props.orderShippingFee ?? 0) ?? 0n
+    const discount = parseAmountCents(props.orderDiscountAmount ?? 0) ?? 0n
+    return subtotal + shipping - discount
+  }
+  if (props.checkoutStep === 2 && props.checkoutQuote) {
+    return (parseAmountCents(props.checkoutQuote.subtotal) ?? 0n)
+      + (parseAmountCents(props.checkoutQuote.shippingFee) ?? 0n)
+  }
+  return (parseAmountCents(props.cart.subtotal) ?? 0n) + (parseAmountCents(props.cart.shippingFee) ?? 0n)
+})
+const checkoutCreditCents = computed(() => {
+  if (props.checkoutStep === 3) return parseAmountCents(props.orderCreditAmount ?? 0) ?? 0n
+  if (props.checkoutStep !== 2 || !props.useReferralReward || availableRewardCents.value <= 0n) return 0n
+  const maximum = checkoutPreCreditCents.value > 0n ? checkoutPreCreditCents.value : 0n
+  return availableRewardCents.value < maximum ? availableRewardCents.value : maximum
+})
+const checkoutCashDueCents = computed(() => {
+  if (props.checkoutStep === 3) return parseAmountCents(props.orderTotal ?? 0) ?? 0n
+  return checkoutPreCreditCents.value - checkoutCreditCents.value
+})
+const hasRewardBalance = computed(() => availableRewardCents.value > 0n)
+const rewardPreviewAmount = computed(() => amountFromCents(checkoutCreditCents.value))
+const checkoutCashDue = computed(() => amountFromCents(checkoutCashDueCents.value))
+const useCashDueLabel = computed(() => checkoutCreditCents.value > 0n)
+const fullRewardPreview = computed(() => props.checkoutStep === 2
+  && props.useReferralReward
+  && checkoutCreditCents.value > 0n
+  && checkoutCashDueCents.value === 0n)
+const fullRewardAuditPending = computed(() => props.checkoutStep === 3
+  && (props.orderCreditAuditPending
+    ?? (checkoutCreditCents.value > 0n && checkoutCashDueCents.value === 0n)))
 function freeShippingNudge(amount: unknown) {
   return props.t('Add {0} more to get free shipping.').replace('{0}', props.money(amount))
 }
@@ -204,7 +247,7 @@ function openOrderHistory() {
           :aria-current="checkoutStep === index ? 'step' : undefined"
           :disabled="index > checkoutStep || checkoutStep === 3 || cartPending || checkoutPending"
           @click="index <= checkoutStep && checkoutStep < 3 && emit('update:checkoutStep', index)"
-        ><span class="step-num">{{ checkoutStep > index ? '✓' : index + 1 }}</span><span class="step-label">{{ t(step) }}</span></button>
+        ><span class="step-num" aria-hidden="true"><svg v-if="checkoutStep > index" class="step-check" viewBox="0 0 20 20"><path d="M4.5 10.5 8.2 14l7.3-8"/></svg><template v-else>{{ index + 1 }}</template></span><span class="step-label">{{ t(step) }}</span></button>
         <div v-if="index < 3" class="step-line" :class="{ complete: checkoutStep > index }"></div>
       </template>
     </div>
@@ -302,9 +345,15 @@ function openOrderHistory() {
       <section v-if="checkoutStep === 3" class="payment-step-panel">
         <p class="panel-kicker">{{ t('Step 4 of 4') }}</p>
         <h2 class="address-title">{{ t('Pay for your order') }}</h2>
-        <div class="payment-step-order"><span>{{ t('Order') }} <strong>{{ orderNo }}</strong> · {{ t('is waiting for payment.') }}</span><strong>{{ money(orderTotal) }}</strong></div>
+        <div class="payment-step-order"><span>{{ t('Order') }} <strong>{{ orderNo }}</strong> · {{ t(fullRewardAuditPending ? 'is waiting for seller review.' : 'is waiting for payment.') }}</span><strong>{{ money(orderTotal) }}</strong></div>
 
-        <div v-if="!['unpaid', 'partially_paid'].includes(orderPaymentStatus || '')" class="payment-submitted-state">
+        <div v-if="fullRewardAuditPending" class="payment-submitted-state credit-audit-pending">
+          <strong>{{ t('Full amount covered by store credit') }}</strong>
+          <p>{{ t('The seller will manually review this order before fulfillment.') }}</p>
+          <button class="action-button" type="button" @click="emit('navigate', 'orders')">{{ t('View Order History') }}</button>
+        </div>
+
+        <div v-else-if="!['unpaid', 'partially_paid'].includes(orderPaymentStatus || '')" class="payment-submitted-state">
           <strong>{{ t('Payment submitted for verification') }}</strong>
           <p>{{ statusLabel(orderPaymentStatus || '') }}</p>
           <button class="action-button" type="button" @click="emit('navigate', 'orders')">{{ t('View Order History') }}</button>
@@ -407,8 +456,23 @@ function openOrderHistory() {
         <p v-if="checkoutStep < 3 && shippingPreview.freeShippingApplied" class="free-shipping-note" role="status">{{ t('Free shipping applied.') }}</p>
         <p v-else-if="checkoutStep < 3 && shippingPreview.amountToFreeShipping != null && Number(shippingPreview.amountToFreeShipping) > 0" class="free-shipping-note" role="status">{{ freeShippingNudge(shippingPreview.amountToFreeShipping) }}</p>
         <div v-if="checkoutStep === 3 && Number(orderDiscountAmount) > 0" class="totals-row"><span>{{ t('Discount') }}</span><span>−{{ money(orderDiscountAmount) }}</span></div>
-        <div class="totals-row totals-total"><span>{{ t('Total') }}</span><span>{{ money(checkoutStep === 3 ? orderTotal : checkoutStep === 2 && checkoutQuote ? checkoutQuote.total : cart.total) }}</span></div>
+        <div v-if="useCashDueLabel" class="totals-row"><span>{{ t('Store credit applied') }}</span><span>−{{ money(rewardPreviewAmount) }}</span></div>
+        <div class="totals-row totals-total"><span>{{ t(useCashDueLabel ? 'Cash amount due' : 'Total') }}</span><span>{{ money(checkoutStep === 3 ? orderTotal : useCashDueLabel ? checkoutCashDue : checkoutStep === 2 && checkoutQuote ? checkoutQuote.total : cart.total) }}</span></div>
       </div>
+
+      <section v-if="checkoutStep === 2 && hasRewardBalance" class="reward-checkout-panel" :aria-label="t('Store credit')">
+        <label class="reward-checkout-toggle">
+          <span>
+            <strong>{{ t('Use store credit') }}</strong>
+            <small>{{ t('Available store credit') }} {{ money(referralRewardSummary?.availableBalance) }}</small>
+          </span>
+          <input autocomplete="off" type="checkbox" :checked="useReferralReward" :disabled="checkoutPending" @change="emit('update:useReferralReward', ($event.target as HTMLInputElement).checked)">
+        </label>
+        <p v-if="useReferralReward" class="reward-checkout-preview" role="status">
+          {{ t('Store credit applied') }} {{ money(rewardPreviewAmount) }} · {{ t('Cash amount due') }} {{ money(checkoutCashDue) }}
+        </p>
+        <p v-if="fullRewardPreview" class="reward-checkout-notice">{{ t('Store credit covers the full order. The seller will still review it manually.') }}</p>
+      </section>
     </div>
 
     <AppModal v-if="addressPickerOpen" :label="t('Select Shipping Address')" content-class="checkout-address-picker" @close="emit('update:addressPickerOpen', false)">
@@ -445,3 +509,15 @@ function openOrderHistory() {
     </AppModal>
   </main>
 </template>
+
+<style scoped>
+.reward-checkout-panel { padding: 16px 18px; border: 1px solid #dbe6e0; border-radius: 14px; background: #f7fbf9; }
+.reward-checkout-toggle { display: flex; align-items: center; justify-content: space-between; gap: 16px; cursor: pointer; }
+.reward-checkout-toggle span { display: grid; min-width: 0; gap: 4px; }
+.reward-checkout-toggle input { width: 20px; height: 20px; flex: 0 0 20px; margin: 0; accent-color: #0d5a4d; }
+.reward-checkout-toggle strong { color: #173f37; font-size: 14px; }
+.reward-checkout-toggle small { color: #5c7167; font-size: 12px; }
+.reward-checkout-preview { margin: 11px 0 0; color: #245348; font-size: 12px; font-weight: 700; }
+.reward-checkout-notice { margin: 8px 0 0; color: #7a4a00; font-size: 12px; line-height: 1.55; }
+.credit-audit-pending { border-color: #eed49c; background: #fff9ec; }
+</style>

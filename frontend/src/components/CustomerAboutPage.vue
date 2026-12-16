@@ -254,8 +254,8 @@ const researchCategories = [
   color: var(--color-primary);
 }
 
-.about-primary:hover,
-.about-secondary:hover {
+.about-page .about-actions .about-primary:hover,
+.about-page .about-actions .about-secondary:hover {
   border-color: var(--color-accent);
   background: var(--color-accent);
   color: var(--color-surface);

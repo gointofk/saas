@@ -7,7 +7,7 @@ import { renderToString } from '@vue/server-renderer'
 
 let server, App, translateSeller, sellerTranslationKey
 const storage = new Map()
-const permissions = ['orders', 'order_audit', 'commissions', 'bills', 'products', 'certificates', 'customers', 'categories', 'payment_channels', 'members']
+const permissions = ['orders', 'order_audit', 'commissions', 'bills', 'credits', 'products', 'certificates', 'customers', 'categories', 'payment_channels', 'members']
 
 before(async () => {
   globalThis.localStorage = { getItem: key => storage.get(key) ?? null, setItem: (key, value) => storage.set(key, value) }
@@ -73,7 +73,7 @@ test('switching languages persists the preference without changing drafts or cus
 test('all seller navigation pages render English UI and preserve business names', async () => {
   storage.clear()
   storage.set('dailyactivity.admin.language', 'en')
-  for (const page of ['order-audit', 'orders', 'finance', 'billing', 'products', 'certificates', 'customers', 'categories', 'settings', 'members']) {
+  for (const page of ['order-audit', 'orders', 'finance', 'billing', 'credits', 'products', 'certificates', 'customers', 'categories', 'settings', 'members']) {
     const html = await renderApp(state => {
       state.loggedIn.value = true
       state.adminPermissions.value = permissions
@@ -91,7 +91,7 @@ test('all seller navigation pages render English UI and preserve business names'
 
 test('all seller list searches render an accessible refresh icon after the input', async () => {
   storage.set('dailyactivity.admin.language', 'en')
-  for (const [page, mode] of [['order-audit', ''], ['orders', ''], ['products', ''], ['certificates', ''], ['customers', ''], ['members', ''], ['finance', 'billing'], ['finance', 'finance']]) {
+  for (const [page, mode] of [['order-audit', ''], ['orders', ''], ['credits', ''], ['products', ''], ['certificates', ''], ['customers', ''], ['members', ''], ['finance', 'billing'], ['finance', 'finance']]) {
     const html = await renderApp(state => {
       state.loggedIn.value = true
       state.adminPage.value = page
@@ -198,33 +198,204 @@ test('member management keeps designated managers read-only for every operator',
   }
 })
 
-test('customer management shows the commission rate below the referrer and last visit count', async () => {
+test('customer management shows credit balance, latest IP, reward history, and sortable columns', async () => {
   storage.set('dailyactivity.admin.language', 'zh-CN')
   const customer = {
     id: 21, userCode: 'REF001', name: 'Customer', email: 'customer@example.test', referrerName: 'Referrer',
     referrerId: 22, commissionRate: '5.00', customerType: 'regular', priceTier: 'V1', active: true,
     orderCount: 0, referralCount: 0, totalAmount: 0, unpaidCount: 0, unpaidAmount: 0, requestCount: 6,
-    lastLogin: '2026-10-27T13:45:00Z', createdAt: '2026-10-20T00:00:00Z',
+    creditBalance: '12.50', lastLogin: '2026-10-27T13:45:00Z', lastVisitIp: '203.0.113.7',
+    createdAt: '2026-10-20T00:00:00Z',
+  }
+  const disabledCustomer = {
+    id: 23, userCode: 'DIS001', name: 'Disabled Customer', email: 'disabled@example.test', referrerName: null,
+    customerType: 'regular', priceTier: 'V1', active: false, orderCount: 0, unpaidCount: 0,
+    creditBalance: '0.00', lastLogin: null, lastVisitIp: null, createdAt: '2026-10-21T00:00:00Z',
+  }
+  const html = await renderApp(state => {
+    state.loggedIn.value = true
+    state.adminPermissions.value = permissions
+    state.adminPage.value = 'customers'
+    state.adminCustomers.value = { items: [customer, disabledCustomer], page: 1, total: 2, totalPages: 1 }
+  })
+  const row = html.match(/<tr>[\s\S]*?<\/tr>/g).find(item => item.includes('customer@example.test'))
+  const disabledRow = html.match(/<tr>[\s\S]*?<\/tr>/g).find(item => item.includes('disabled@example.test'))
+  const header = html.match(/<thead><tr>[\s\S]*?<\/tr><\/thead>/)?.[0] || ''
+  assert.match(html, /最近访问/)
+  assert.match(header, /<button class="table-sort-button"[^>]*>抵扣金余额/)
+  assert.match(header, /<button class="table-sort-button"[^>]*>注册时间/)
+  assert.match(header, /<button class="table-sort-button"[^>]*>最近访问/)
+  assert.doesNotMatch(header, /总金额|待支付金额/)
+  assert.equal((header.match(/table-sort-button/g) || []).length, 3)
+  assert.match(row, /Referrer/)
+  assert.match(row, /<small[^>]*class="customer-referrer-rate"[^>]*>.*佣金率 5%/)
+  assert.match(row, /\$12\.50/)
+  assert.match(row, /2026-10-20/)
+  assert.match(row, /2026-10-27/)
+  assert.match(row, /访问次数 6/)
+  assert.match(row, /IP 203\.0\.113\.7/)
+  assert.match(row, />奖励记录<\/button>/)
+  assert.doesNotMatch(row, /customer-disabled-badge/)
+  assert.match(disabledRow, /customer-disabled-badge/)
+  assert.match(disabledRow, /<svg aria-hidden="true"/)
+  assert.match(disabledRow, /已禁用/)
+  assert.doesNotMatch(row, /aria-label="选择客户 Customer"/)
+  assert.doesNotMatch(header, /全选本页客户/)
+  assert.doesNotMatch(row, /13:45/)
+})
+
+test('customer management shows selection controls only after entering batch delete mode and supports cancel', async () => {
+  storage.set('dailyactivity.admin.language', 'zh-CN')
+  const customer = {
+    id: 21, userCode: 'REF001', name: 'Customer', email: 'customer@example.test', referrerName: null,
+    customerType: 'regular', priceTier: 'V1', active: true, orderCount: 0, unpaidCount: 0,
+    creditBalance: '0.00', lastLogin: null, lastVisitIp: null, createdAt: '2026-10-20T00:00:00Z',
   }
   const html = await renderApp(state => {
     state.loggedIn.value = true
     state.adminPermissions.value = permissions
     state.adminPage.value = 'customers'
     state.adminCustomers.value = { items: [customer], page: 1, total: 1, totalPages: 1 }
+    state.startCustomerBatchDelete()
   })
-  const row = html.match(/<tr>[\s\S]*?<\/tr>/g).find(item => item.includes('customer@example.test'))
-  const header = html.match(/<thead><tr>[\s\S]*?<\/tr><\/thead>/)?.[0] || ''
-  assert.match(html, /最近访问/)
-  assert.match(header, /<button class="table-sort-button"[^>]*>注册时间/)
-  assert.match(header, /<button class="table-sort-button"[^>]*>最近访问/)
-  assert.doesNotMatch(header, /总金额|待支付金额/)
-  assert.equal((header.match(/table-sort-button/g) || []).length, 2)
-  assert.match(row, /Referrer/)
-  assert.match(row, /<small[^>]*class="customer-referrer-rate"[^>]*>.*佣金率 5%/)
-  assert.match(row, /2026-10-20/)
-  assert.match(row, /2026-10-27/)
-  assert.match(row, /访问次数 6/)
-  assert.doesNotMatch(row, /13:45/)
+  assert.match(html, /aria-label="全选本页客户"/)
+  assert.match(html, /aria-label="选择客户 Customer"/)
+  assert.match(html, /确认删除/)
+  assert.match(html, />取消<\/button>/)
+  assert.doesNotMatch(html, />＋ 新增客户<\/button>/)
+})
+
+test('customer management batch deletes selected customers after explicit confirmation', async () => {
+  storage.set('dailyactivity.admin.language', 'zh-CN')
+  const originalFetch = globalThis.fetch
+  const originalButton = globalThis.HTMLButtonElement
+  const originalConfirm = globalThis.window.confirm
+  const customers = [
+    {
+      id: 31, userCode: 'DEL031', name: 'Delete One', email: 'one@example.test', referrerName: null,
+      customerType: 'regular', priceTier: 'V1', active: true, orderCount: 0, unpaidCount: 0,
+      creditBalance: '0.00', lastLogin: null, lastVisitIp: null, createdAt: '2026-10-20T00:00:00Z',
+    },
+    {
+      id: 32, userCode: 'DEL032', name: 'Delete Two', email: 'two@example.test', referrerName: null,
+      customerType: 'regular', priceTier: 'V1', active: true, orderCount: 0, unpaidCount: 0,
+      creditBalance: '0.00', lastLogin: null, lastVisitIp: null, createdAt: '2026-10-20T00:00:00Z',
+    },
+  ]
+  const calls = []
+  const confirmations = []
+  let confirmed = false
+  globalThis.HTMLButtonElement = class {}
+  globalThis.window.confirm = message => {
+    confirmations.push(message)
+    return confirmed
+  }
+  globalThis.fetch = async (url, init = {}) => {
+    const requestUrl = new URL(url, 'http://localhost')
+    const method = init.method || 'GET'
+    calls.push({ url: requestUrl, method, body: init.body })
+    if (method === 'DELETE') return new Response(null, { status: 200 })
+    return new Response(JSON.stringify({ items: [], page: 1, total: 0, totalPages: 1 }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }
+  try {
+    let state
+    await renderApp(current => {
+      state = current
+      current.loggedIn.value = true
+      current.adminPermissions.value = permissions
+      current.adminPage.value = 'customers'
+      current.adminCustomers.value = { items: customers, page: 1, total: 2, totalPages: 1 }
+    })
+    state.toggleCustomerPageSelection()
+    assert.deepEqual(state.adminSelectedIds.value, [])
+
+    state.startCustomerBatchDelete()
+    assert.equal(state.customerBatchDeleteMode.value, true)
+    state.toggleCustomerPageSelection()
+    assert.deepEqual(state.adminSelectedIds.value.slice().sort((a, b) => a - b), [31, 32])
+
+    state.cancelCustomerBatchDelete()
+    assert.equal(state.customerBatchDeleteMode.value, false)
+    assert.deepEqual(state.adminSelectedIds.value, [])
+    assert.equal(calls.length, 0)
+
+    state.startCustomerBatchDelete()
+    state.toggleCustomerPageSelection()
+    await state.deleteSelectedCustomers()
+    assert.equal(calls.length, 0)
+    assert.equal(confirmations.length, 1)
+    assert.match(confirmations[0], /确定删除选中的 2 位客户/)
+    assert.equal(state.customerBatchDeleteMode.value, true)
+    assert.deepEqual(state.adminSelectedIds.value.slice().sort((a, b) => a - b), [31, 32])
+
+    confirmed = true
+    await state.deleteSelectedCustomers()
+    assert.equal(confirmations.length, 2)
+    const deleteCall = calls.find(call => call.method === 'DELETE')
+    assert.equal(deleteCall?.url.pathname, '/api/v1/admin/customers')
+    assert.deepEqual(JSON.parse(deleteCall?.body), { ids: [31, 32] })
+    assert.equal(calls.filter(call => call.method === 'GET').length, 1)
+    assert.deepEqual(state.adminSelectedIds.value, [])
+    assert.equal(state.customerBatchDeleteMode.value, false)
+  } finally {
+    globalThis.fetch = originalFetch
+    globalThis.HTMLButtonElement = originalButton
+    if (originalConfirm === undefined) delete globalThis.window.confirm
+    else globalThis.window.confirm = originalConfirm
+  }
+})
+
+test('customer management returns to the last valid page after batch deletion', async () => {
+  storage.set('dailyactivity.admin.language', 'zh-CN')
+  const originalFetch = globalThis.fetch
+  const originalButton = globalThis.HTMLButtonElement
+  const originalConfirm = globalThis.window.confirm
+  const pages = []
+  globalThis.HTMLButtonElement = class {}
+  globalThis.window.confirm = () => true
+  globalThis.fetch = async (url, init = {}) => {
+    const requestUrl = new URL(url, 'http://localhost')
+    if ((init.method || 'GET') === 'DELETE') return new Response(null, { status: 200 })
+    const page = Number(requestUrl.searchParams.get('page') || 1)
+    pages.push(page)
+    return new Response(JSON.stringify({ items: [], page, total: 0, totalPages: 1 }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    })
+  }
+  try {
+    let state
+    await renderApp(current => {
+      state = current
+      current.loggedIn.value = true
+      current.adminPermissions.value = permissions
+      current.adminPage.value = 'customers'
+      current.adminCustomerPage.value = 2
+      current.adminCustomers.value = {
+        items: [{
+          id: 41, userCode: 'DEL041', name: 'Last Page Customer', email: 'last@example.test', referrerName: null,
+          customerType: 'regular', priceTier: 'V1', active: true, orderCount: 0, unpaidCount: 0,
+          creditBalance: '0.00', lastLogin: null, lastVisitIp: null, createdAt: '2026-10-20T00:00:00Z',
+        }],
+        page: 2,
+        total: 11,
+        totalPages: 2,
+      }
+    })
+    state.startCustomerBatchDelete()
+    state.toggleCustomerPageSelection()
+    await state.deleteSelectedCustomers()
+    assert.deepEqual(pages, [2, 1])
+    assert.equal(state.adminCustomerPage.value, 1)
+  } finally {
+    globalThis.fetch = originalFetch
+    globalThis.HTMLButtonElement = originalButton
+    if (originalConfirm === undefined) delete globalThis.window.confirm
+    else globalThis.window.confirm = originalConfirm
+  }
 })
 
 test('seller customer forms enforce the 6-32 character password policy', async () => {

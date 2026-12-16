@@ -18,8 +18,10 @@ import com.dailyactivity.order.domain.OrderNumberCollisionException;
 import com.dailyactivity.order.domain.port.OrderRepository;
 import com.dailyactivity.order.infrastructure.QuoteTokenService;
 import com.dailyactivity.payment.domain.port.PaymentRepository;
+import com.dailyactivity.reward.application.ReferralRewardService;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -52,8 +54,10 @@ public class OrderService {
     private final QuoteProperties quoteProperties;
     private final ObjectMapper mapper;
     private final OrderParcelService parcels;
+    private final ReferralRewardService referralRewards;
 
-    public OrderService(AccountService accounts, CatalogRepository catalog, CartRepository carts, AddressRepository addresses, OrderRepository orders, CustomerRepository customers, PaymentRepository payments, InventoryRepository inventory, FileService fileService, QuoteTokenService quoteTokens, QuoteProperties quoteProperties, ObjectMapper mapper, OrderParcelService parcels, QuantityPriceRepository quantityPrices) {
+    @Autowired
+    public OrderService(AccountService accounts, CatalogRepository catalog, CartRepository carts, AddressRepository addresses, OrderRepository orders, CustomerRepository customers, PaymentRepository payments, InventoryRepository inventory, FileService fileService, QuoteTokenService quoteTokens, QuoteProperties quoteProperties, ObjectMapper mapper, OrderParcelService parcels, QuantityPriceRepository quantityPrices, ReferralRewardService referralRewards) {
         this.accounts = accounts;
         this.catalog = catalog;
         this.carts = carts;
@@ -68,6 +72,12 @@ public class OrderService {
         this.quoteProperties = quoteProperties;
         this.mapper = mapper;
         this.parcels = parcels;
+        this.referralRewards = referralRewards;
+    }
+
+    public OrderService(AccountService accounts, CatalogRepository catalog, CartRepository carts, AddressRepository addresses, OrderRepository orders, CustomerRepository customers, PaymentRepository payments, InventoryRepository inventory, FileService fileService, QuoteTokenService quoteTokens, QuoteProperties quoteProperties, ObjectMapper mapper, OrderParcelService parcels, QuantityPriceRepository quantityPrices) {
+        this(accounts, catalog, carts, addresses, orders, customers, payments, inventory, fileService,
+                quoteTokens, quoteProperties, mapper, parcels, quantityPrices, null);
     }
 
     private List<QuantityPricing.Band> productBands(long merchantId, long productId, String tier) {
@@ -145,6 +155,11 @@ public class OrderService {
                 throw ApiException.conflict("INSUFFICIENT_STOCK", "Stock changed; request a new quote.");
             quotedProducts.put(line.productId(), p);
         }
+        BigDecimal preCreditTotal = q.subtotal().add(q.shippingFee());
+        boolean useReferralReward = Boolean.TRUE.equals(request.useReferralReward());
+        BigDecimal creditAmount = referralRewards == null ? BigDecimal.ZERO
+                : referralRewards.prepareOrderCredit(principal.merchantId(), customer.id(), preCreditTotal, useReferralReward);
+        BigDecimal cashTotal = preCreditTotal.subtract(creditAmount);
         String operationId = UUID.randomUUID().toString();
         Instant createdAt = Instant.now();
         String orderNoPrefix = createdAt.atZone(ORDER_NUMBER_ZONE).format(ORDER_NUMBER_DATE_FORMAT);
@@ -159,7 +174,7 @@ public class OrderService {
             int suffix = (int) ((suffixStart + (long) attempt * suffixStep) % ORDER_NUMBER_SUFFIX_COUNT);
             String orderNo = orderNoPrefix + String.format(Locale.ROOT, "%05d", suffix);
             try {
-                orderId = orders.insertOrder(principal.merchantId(), new OrderRepository.OrderCreate(orderNo, quoteHash, customer.id(), customer.code(), customer.name(), customer.email(), json(address), address.name(), address.city(), request.buyerNote(), q.subtotal(), q.shippingFee(), q.total(), customer.referrerId(), referrerName, commissionRateSnapshot, createdAt, commissionEnabled));
+                orderId = orders.insertOrder(principal.merchantId(), new OrderRepository.OrderCreate(orderNo, quoteHash, customer.id(), customer.code(), customer.name(), customer.email(), json(address), address.name(), address.city(), request.buyerNote(), q.subtotal(), q.shippingFee(), cashTotal, customer.referrerId(), referrerName, commissionRateSnapshot, createdAt, commissionEnabled, creditAmount));
                 break;
             } catch (OrderNumberCollisionException collision) {
                 // The unique index is authoritative; try another random candidate within this order transaction.
@@ -167,6 +182,8 @@ public class OrderService {
         }
         if (orderId < 0)
             throw ApiException.conflict("ORDER_NUMBER_EXHAUSTED", "No unique order number is available for this date.");
+        if (referralRewards != null && creditAmount.signum() > 0)
+            referralRewards.freezeForOrder(principal.merchantId(), orderId, customer.id(), creditAmount, principal.actor());
         for (var line : orderedLines) {
             if (!inventory.decrement(principal.merchantId(), line.productId(), line.quantity(), principal.actor(), operationId, orderId))
                 throw ApiException.conflict("INSUFFICIENT_STOCK", "Stock changed while creating the order.");
@@ -332,9 +349,10 @@ public class OrderService {
             subtotal = subtotal.add(amount);
             changes.add(new AuditItemChange(old, product, item.quantity(), price, manualPrice));
         }
-        BigDecimal total = discountedTotal(subtotal, row.shippingFee(), discount);
+        BigDecimal total = discountedTotal(subtotal, row.shippingFee(), discount, row.creditAmount());
         if (locked && subtotal.compareTo(row.subtotal()) != 0)
             throw ApiException.conflict("ORDER_AMOUNT_LOCKED", "已有确认收款，订单金额已锁定。");
+        requireNoPendingSubmissionForZeroTotal(id, total);
 
         String operationId = UUID.randomUUID().toString();
         // Apply inventory in product ID order; all item and payment checks precede writes.
@@ -363,9 +381,10 @@ public class OrderService {
                 orders.saveQuantityPrices(id, product.id(), bands);
             }
         }
-        orders.updateOrderAmounts(id, subtotal, discount, total, p.actor());
+        updateOrderAmounts(id, row.creditAmount(), subtotal, discount, total, p.actor());
         orders.addEvent(id, operationId, "audit_updated", row.status(), row.status(),
-                editSnapshot(before, row.subtotal(), row.discountAmount(), row.total()), editSnapshot(orders.items(id), subtotal, discount, total), request.reason(), p.actor());
+                editSnapshot(before, row.subtotal(), row.discountAmount(), row.total(), row.creditAmount()),
+                editSnapshot(orders.items(id), subtotal, discount, total, row.creditAmount()), request.reason(), p.actor());
         return detail(orders.findAuditOrder(p.merchantId(), id).orElseThrow(), true, p);
     }
 
@@ -374,28 +393,77 @@ public class OrderService {
             throw ApiException.conflict("ORDER_NOT_EDITABLE", "仅待审核且待处理的订单可以编辑。");
     }
 
+    private boolean isFullCreditPending(OrderRepository.OrderRow row) {
+        return row.creditAmount().signum() > 0
+                && "paid".equals(row.paymentStatus())
+                && "pending".equals(row.auditStatus())
+                && row.total().signum() == 0
+                && row.paidAmount().signum() == 0;
+    }
+
+    private boolean canEditPendingOrder(OrderRepository.OrderRow row) {
+        return "pending".equals(row.status())
+                && !parcels.hasParcels(row.id())
+                && ("unpaid".equals(row.paymentStatus()) || isFullCreditPending(row));
+    }
+
+    private void requireNoPendingSubmissionForZeroTotal(long orderId, BigDecimal total) {
+        if (total.signum() == 0 && orders.pendingPaymentSubmission(orderId).isPresent())
+            throw ApiException.conflict("PAYMENT_SUBMISSION_PENDING",
+                    "该订单有待核验的付款申报，不能将现金应付改为 0；请先核实或保留正数应付金额。");
+    }
+
     private void validateEditAmount(BigDecimal amount) {
         if (amount.compareTo(new BigDecimal("9999999999999999.99")) > 0)
             throw ApiException.badRequest("INVALID_ORDER_PRICE", "订单金额超出允许范围。");
     }
 
     private BigDecimal discountedTotal(BigDecimal subtotal, BigDecimal shippingFee, BigDecimal discountAmount) {
+        return discountedTotal(subtotal, shippingFee, discountAmount, BigDecimal.ZERO);
+    }
+
+    private BigDecimal discountedTotal(BigDecimal subtotal, BigDecimal shippingFee, BigDecimal discountAmount,
+                                       BigDecimal creditAmount) {
         if (discountAmount.signum() < 0 || discountAmount.scale() > 2 || discountAmount.compareTo(subtotal) > 0)
             throw ApiException.badRequest("INVALID_DISCOUNT_AMOUNT", "优惠额必须为非负金额、最多两位小数，且不能超过商品金额。");
+        if (creditAmount == null || creditAmount.signum() < 0 || creditAmount.scale() > 2)
+            throw ApiException.badRequest("INVALID_ORDER_CREDIT", "The referral reward amount is invalid.");
         BigDecimal grossTotal = subtotal.add(shippingFee);
         validateEditAmount(grossTotal);
-        BigDecimal total = grossTotal.subtract(discountAmount);
-        if (discountAmount.signum() > 0 && total.signum() <= 0)
+        BigDecimal total = grossTotal.subtract(discountAmount).subtract(creditAmount);
+        if (total.signum() < 0)
+            throw ApiException.badRequest("CREDIT_EXCEEDS_ORDER_TOTAL", "The referral reward cannot exceed the order amount due.");
+        if (creditAmount.signum() == 0 && discountAmount.signum() > 0 && total.signum() <= 0)
             throw ApiException.badRequest("INVALID_DISCOUNT_AMOUNT", "优惠后应付金额必须大于 0。");
         return total;
     }
 
     private String editSnapshot(List<OrderRepository.ItemRow> items, BigDecimal subtotal, BigDecimal discountAmount, BigDecimal total) {
+        return editSnapshot(items, subtotal, discountAmount, total, BigDecimal.ZERO);
+    }
+
+    private String editSnapshot(List<OrderRepository.ItemRow> items, BigDecimal subtotal, BigDecimal discountAmount,
+                                BigDecimal total, BigDecimal creditAmount) {
         try {
-            return mapper.writeValueAsString(Map.of("items", items, "subtotal", subtotal, "discountAmount", discountAmount, "total", total));
+            Map<String, Object> snapshot = new LinkedHashMap<>();
+            snapshot.put("items", items);
+            snapshot.put("subtotal", subtotal);
+            snapshot.put("discountAmount", discountAmount);
+            snapshot.put("creditAmount", creditAmount);
+            snapshot.put("total", total);
+            return mapper.writeValueAsString(snapshot);
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    private void updateOrderAmounts(long orderId, BigDecimal creditAmount, BigDecimal subtotal,
+                                    BigDecimal discountAmount, BigDecimal total,
+                                    com.dailyactivity.auth.domain.Actor actor) {
+        if (creditAmount.signum() > 0)
+            orders.updateOrderAmounts(orderId, subtotal, discountAmount, creditAmount, total, actor);
+        else
+            orders.updateOrderAmounts(orderId, subtotal, discountAmount, total, actor);
     }
 
     private record AuditItemChange(OrderRepository.ItemRow old, CatalogRepository.ProductView product, int quantity,
@@ -428,7 +496,7 @@ public class OrderService {
         String operationId = UUID.randomUUID().toString();
         String remark = request.remark() == null || request.remark().isBlank() ? null : request.remark().trim();
         BigDecimal discount = request.discountAmount() == null ? row.discountAmount() : request.discountAmount();
-        BigDecimal total = discountedTotal(row.subtotal(), row.shippingFee(), discount);
+        BigDecimal total = discountedTotal(row.subtotal(), row.shippingFee(), discount, row.creditAmount());
         boolean discountChanged = discount.compareTo(row.discountAmount()) != 0;
         if (discountChanged) requireAuditEditable(row);
         if ("rejected".equals(request.result()) && discountChanged)
@@ -438,21 +506,27 @@ public class OrderService {
             throw ApiException.conflict("ORDER_AMOUNT_LOCKED", "已有确认收款，不能设置优惠额。");
         if ("approved".equals(request.result()) && discountChanged && request.expectedUpdatedAt() == null)
             throw ApiException.badRequest("ORDER_VERSION_REQUIRED", "设置优惠额前请重新打开订单。");
+        if ("approved".equals(request.result()) && discountChanged)
+            requireNoPendingSubmissionForZeroTotal(id, total);
         if ("approved".equals(request.result()) && discountChanged) {
-            orders.updateOrderAmounts(id, row.subtotal(), discount, total, p.actor());
+            updateOrderAmounts(id, row.creditAmount(), row.subtotal(), discount, total, p.actor());
             var items = orders.items(id);
             orders.addEvent(id, operationId, "audit_discounted", row.status(), row.status(),
-                    editSnapshot(items, row.subtotal(), row.discountAmount(), row.total()),
-                    editSnapshot(items, row.subtotal(), discount, total),
+                    editSnapshot(items, row.subtotal(), row.discountAmount(), row.total(), row.creditAmount()),
+                    editSnapshot(items, row.subtotal(), discount, total, row.creditAmount()),
                     "订单优惠 " + discount.toPlainString() + " USD；应付 " + total.toPlainString() + " USD", p.actor());
         }
         orders.decideAudit(id, request.result(), remark, p.actor());
         if ("approved".equals(request.result())) {
+            if (referralRewards != null && row.creditAmount().signum() > 0)
+                referralRewards.approveOrder(p.merchantId(), id, p.actor());
             var approved = orders.findForUpdate(p.merchantId(), id, row.customerId()).orElseThrow(() -> ApiException.notFound("Order not found."));
             orders.createReceivable(approved, p.actor());
             orders.createAccrual(approved, p.actor());
             orders.updateBillingPayable(id, p.actor());
         } else {
+            if (referralRewards != null && row.creditAmount().signum() > 0)
+                referralRewards.releaseOrder(p.merchantId(), id, p.actor(), "Order review rejected");
             for (var item : orders.items(id))
                 inventory.restore(p.merchantId(), item.productId(), item.quantity(), "Order review rejected", operationId, id, p.actor());
             orders.updateStatus(id, "cancelled", null, null, p.actor());
@@ -480,6 +554,8 @@ public class OrderService {
         if (orders.hasSettledCommission(id))
             throw ApiException.conflict("ORDER_COMMISSION_SETTLED", "佣金已结算的订单不能打回审核。");
         String operationId = UUID.randomUUID().toString();
+        if (referralRewards != null && row.creditAmount().signum() > 0)
+            referralRewards.refreezeForOrder(p.merchantId(), id, p.actor());
         orders.reopenAudit(id, p.actor());
         orders.addEvent(id, operationId, "audit_returned", "approved", "pending", null, null, null, p.actor());
         var reopened = orders.findAuditOrder(p.merchantId(), id).orElseThrow(() -> ApiException.notFound("Order not found."));
@@ -579,14 +655,15 @@ public class OrderService {
         var customer = accounts.customer(p);
         var row = orders.findForUpdate(p.merchantId(), id, customer.id()).orElseThrow(() -> ApiException.notFound("Order not found."));
         checkOrderVersion(row, request.expectedUpdatedAt());
-        if (!"pending".equals(row.status()) || !"unpaid".equals(row.paymentStatus()) || parcels.hasParcels(id))
+        if (!canEditPendingOrder(row))
             throw ApiException.conflict("ORDER_NOT_EDITABLE", "Only unpaid pending orders can be edited.");
         var address = addresses.findByIdForUpdate(customer.id(), request.addressId()).orElseThrow(() -> ApiException.notFound("Address not found."));
         String operationId = UUID.randomUUID().toString();
         BigDecimal subtotal = applyItems(p.merchantId(), row, request.items(), customer.priceTier(), p.actor(), operationId, false);
         orders.updateCustomerDetails(id, json(address), address.name(), address.city(), request.buyerNote(), p.actor());
         if (!"approved".equals(row.auditStatus()))
-            orders.updateOrderAmounts(id, subtotal, row.discountAmount(), discountedTotal(subtotal, row.shippingFee(), row.discountAmount()), p.actor());
+            updateOrderAmounts(id, row.creditAmount(), subtotal, row.discountAmount(),
+                    discountedTotal(subtotal, row.shippingFee(), row.discountAmount(), row.creditAmount()), p.actor());
         orders.addEvent(id, operationId, "customer_updated", "pending", "pending", null, null, null, p.actor());
         return detail(orders.find(p.merchantId(), id, customer.id()).orElseThrow(), false, p);
     }
@@ -596,13 +673,14 @@ public class OrderService {
         accounts.requireMenu(p, "orders");
         var row = orders.findForUpdate(p.merchantId(), id, null).orElseThrow(() -> ApiException.notFound("Order not found."));
         checkOrderVersion(row, request.expectedUpdatedAt());
-        if (!"pending".equals(row.status()) || !"unpaid".equals(row.paymentStatus()) || parcels.hasParcels(id))
+        if (!canEditPendingOrder(row))
             throw ApiException.conflict("ORDER_NOT_EDITABLE", "Only unpaid pending orders can be edited.");
         String operationId = UUID.randomUUID().toString();
         BigDecimal subtotal = applyItems(p.merchantId(), row, request.items(), null, p.actor(), operationId, true);
         orders.updateSellerDetails(id, request.addressSnapshot(), request.recipientName(), request.city(), request.buyerNote(), request.internalNote(), p.actor());
         if (!"approved".equals(row.auditStatus()))
-            orders.updateOrderAmounts(id, subtotal, row.discountAmount(), discountedTotal(subtotal, row.shippingFee(), row.discountAmount()), p.actor());
+            updateOrderAmounts(id, row.creditAmount(), subtotal, row.discountAmount(),
+                    discountedTotal(subtotal, row.shippingFee(), row.discountAmount(), row.creditAmount()), p.actor());
         orders.addEvent(id, operationId, "seller_updated", "pending", "pending", null, null, eventNote(request.internalNote(), request.buyerNote()), p.actor());
         return detail(orders.find(p.merchantId(), id, null).orElseThrow(), true, p);
     }
@@ -649,7 +727,7 @@ public class OrderService {
             subtotal = subtotal.add(price.multiply(BigDecimal.valueOf(change.quantity())));
         }
         if (!requestedByProduct.isEmpty()) throw ApiException.badRequest("INVALID_ORDER_ITEMS", "An item is not part of this order.");
-        discountedTotal(subtotal, row.shippingFee(), row.discountAmount());
+        discountedTotal(subtotal, row.shippingFee(), row.discountAmount(), row.creditAmount());
         changes.sort(Comparator.comparingLong(change -> change.item().productId()));
         for (var change : changes) {
             var current = change.item();
@@ -680,11 +758,14 @@ public class OrderService {
         var customer = accounts.customer(p);
         var row = orders.findForUpdate(p.merchantId(), id, customer.id()).orElseThrow(() -> ApiException.notFound("Order not found."));
         checkOrderVersion(row, expectedUpdatedAt);
-        if (!"pending".equals(row.status()) || !"unpaid".equals(row.paymentStatus()) || parcels.hasParcels(id))
+        if (!"pending".equals(row.status()) || parcels.hasParcels(id)
+                || (!"unpaid".equals(row.paymentStatus()) && !isFullCreditPending(row)))
             throw ApiException.conflict("ORDER_NOT_CANCELLABLE", "Only unpaid pending orders can be cancelled.");
         if (orders.hasSettledCommission(id))
             throw ApiException.conflict("ORDER_COMMISSION_SETTLED", "An order cannot be cancelled after its commission has been settled.");
         String operationId = UUID.randomUUID().toString();
+        if (referralRewards != null && row.creditAmount().signum() > 0)
+            referralRewards.releaseOrder(p.merchantId(), id, p.actor(), "Customer cancelled order");
         for (var item : orders.items(id))
             inventory.restore(p.merchantId(), item.productId(), item.quantity(), "Customer cancelled order", operationId, id, p.actor());
         orders.updateStatus(id, "cancelled", null, reason, p.actor());
@@ -949,7 +1030,8 @@ public class OrderService {
 
     private List<String> customerAllowedActions(OrderRepository.OrderRow order, boolean commissionSettled) {
         List<String> allowed = new ArrayList<>();
-        if ("pending".equals(order.status()) && "unpaid".equals(order.paymentStatus()) && !parcels.hasParcels(order.id())) {
+        if ("pending".equals(order.status()) && !parcels.hasParcels(order.id())
+                && ("unpaid".equals(order.paymentStatus()) || isFullCreditPending(order))) {
             allowed.add("edit");
             if ("pending".equals(order.auditStatus()) && !commissionSettled) allowed.add("edit_items");
             if (!commissionSettled) {
@@ -1094,6 +1176,12 @@ public class OrderService {
         out.put("shippingFee", r.shippingFee());
         out.put("discountAmount", r.discountAmount());
         out.put("grossTotal", r.subtotal().add(r.shippingFee()));
+        out.put("creditAmount", r.creditAmount());
+        out.put("preCreditTotal", r.subtotal().add(r.shippingFee()).subtract(r.discountAmount()));
+        out.put("creditAuditPending", r.creditAmount().signum() > 0
+                && r.total().signum() == 0
+                && "pending".equals(r.status())
+                && "pending".equals(r.auditStatus()));
         out.put("total", r.total());
         out.put("paidAmount", r.paidAmount());
         out.put("remainingAmount", "cancelled".equals(r.status()) ? BigDecimal.ZERO : r.total().subtract(r.paidAmount()));
@@ -1162,7 +1250,11 @@ public class OrderService {
     public record CartRequest(long productId, int quantity) {
     }
 
-    public record CreateRequest(String quoteToken, String buyerNote, List<CartRequest> cartItems, long addressId) {
+    public record CreateRequest(String quoteToken, String buyerNote, List<CartRequest> cartItems, long addressId,
+                                Boolean useReferralReward) {
+        public CreateRequest(String quoteToken, String buyerNote, List<CartRequest> cartItems, long addressId) {
+            this(quoteToken, buyerNote, cartItems, addressId, null);
+        }
     }
 
     public record CancelRequest(String reason, Instant expectedUpdatedAt) {

@@ -8,10 +8,12 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.MvcResult;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 
@@ -73,6 +75,29 @@ class PrdHttpAuthorizationTest extends PrdDatabaseTest {
 
         assertThat(result.getResponse().getStatus()).isEqualTo(403);
         assertThat(result.getResponse().getContentAsString()).contains("FORBIDDEN");
+    }
+
+    @Test
+    @DisplayName("客户批量删除接口校验请求体并执行软删除")
+    void customerBatchDeleteEndpointSoftDeletesCurrentMerchantCustomers() throws Exception {
+        String token = (String) accounts.sellerLogin(data.sellerAccount(), PrdTestFixture.SELLER_PASSWORD).get("accessToken");
+
+        MvcResult invalid = mockMvc.perform(delete("/api/v1/admin/customers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ids\":[]}"))
+                .andReturn();
+        assertThat(invalid.getResponse().getStatus()).isEqualTo(400);
+        assertThat(invalid.getResponse().getContentAsString()).contains("INVALID_CUSTOMER_IDS");
+
+        MvcResult deleted = mockMvc.perform(delete("/api/v1/admin/customers")
+                        .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"ids\":[" + data.customerId() + "]}"))
+                .andReturn();
+        assertThat(deleted.getResponse().getStatus()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT deleted FROM `user` WHERE id=?", Long.class, data.customerId()))
+                .isEqualTo(data.customerId());
     }
 
     @Test

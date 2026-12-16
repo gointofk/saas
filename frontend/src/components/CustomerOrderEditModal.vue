@@ -12,6 +12,7 @@ type EditableOrder = {
   total?: number | string
   shippingFee?: number | string
   discountAmount?: number | string
+  creditAmount?: number | string
   allowedActions?: CustomerOrder['allowedActions']
 }
 type EditableItem = CustomerOrderItem & { productType?: string }
@@ -52,11 +53,19 @@ const subtotalCents = computed(() => {
 })
 const shippingCents = computed(() => parseAmountCents(props.order.shippingFee || '0') ?? 0n)
 const discountCents = computed(() => parseAmountCents(props.order.discountAmount || '0') ?? 0n)
+const creditCents = computed(() => parseAmountCents(props.order.creditAmount || '0') ?? 0n)
 const subtotal = computed(() => amountFromCents(subtotalCents.value))
 const totalCents = computed(() => !itemsEditable.value && props.order.total !== undefined
-  ? parseAmountCents(props.order.total) ?? 0n : subtotalCents.value + shippingCents.value - discountCents.value)
+  ? parseAmountCents(props.order.total) ?? 0n
+  : subtotalCents.value + shippingCents.value - discountCents.value - creditCents.value)
 const total = computed(() => amountFromCents(totalCents.value))
-const discountInvalid = computed(() => discountCents.value > subtotalCents.value || (discountCents.value > 0n && totalCents.value <= 0n))
+const amountError = computed(() => {
+  if (discountCents.value > subtotalCents.value) return props.t('The discount cannot exceed the item subtotal.')
+  if (totalCents.value < 0n) return props.t('The updated items must cover the store credit already applied.')
+  if (creditCents.value === 0n && discountCents.value > 0n && totalCents.value <= 0n)
+    return props.t('The updated items must cover the discount and leave a positive amount due.')
+  return ''
+})
 
 function addressLines(address: CustomerAddress) {
   return [
@@ -122,16 +131,17 @@ function itemAmount(item: EditableItem) {
         <div><span>{{ t('Subtotal') }}</span><strong>{{ money(subtotal) }}</strong></div>
         <div><span>{{ t('Shipping') }}</span><strong>{{ money(amountFromCents(shippingCents)) }}</strong></div>
         <div v-if="Number(order.discountAmount) > 0"><span>{{ t('Discount') }}</span><strong>−{{ money(amountFromCents(discountCents)) }}</strong></div>
-        <div class="order-detail-grand-total"><span>{{ t('Total') }}</span><strong>{{ money(total) }}</strong></div>
+        <div v-if="Number(order.creditAmount) > 0"><span>{{ t('Store credit applied') }}</span><strong>−{{ money(amountFromCents(creditCents)) }}</strong></div>
+        <div class="order-detail-grand-total"><span>{{ t(Number(order.creditAmount) > 0 ? 'Cash due after store credit' : 'Total') }}</span><strong>{{ money(total) }}</strong></div>
       </section>
 
       <label class="order-edit-note"><span>{{ t('Order note') }}</span><textarea autocomplete="off" :value="note" :disabled="pending" maxlength="1000" :placeholder="t('Optional note for shipping company, batch number, or other instructions')" @input="emit('update:note', ($event.target as HTMLTextAreaElement).value)"></textarea></label>
-      <p v-if="discountInvalid" class="muted" role="alert">{{ t('The updated items must cover the discount and leave a positive amount due.') }}</p>
+      <p v-if="amountError" class="muted" role="alert">{{ amountError }}</p>
     </div>
 
     <footer class="customer-order-modal-footer">
       <button class="modal-cancel" type="button" :disabled="pending" @click="emit('close')">{{ t('Cancel') }}</button>
-      <button class="modal-save" type="button" :disabled="pending || !selectedAddressId || discountInvalid" :aria-busy="pending" @click="emit('save')">{{ t(pending ? 'Saving…' : 'Save changes') }}</button>
+      <button class="modal-save" type="button" :disabled="pending || !selectedAddressId || Boolean(amountError)" :aria-busy="pending" @click="emit('save')">{{ t(pending ? 'Saving…' : 'Save changes') }}</button>
     </footer>
   </AppModal>
 </template>

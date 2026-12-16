@@ -46,7 +46,7 @@ public class AccountService {
             throw ApiException.unauthorized("Email or password is incorrect.");
         }
         loginRateLimiter.recordSuccess("customer:" + merchantId, identifier);
-        users.touchLastLogin(account.userType(), account.id(), Instant.now());
+        users.touchCustomerLogin(account.id(), Instant.now(), clientIp);
         return loginResponse(account, tokens.issue(new Principal(account.id(), account.userType(), account.authVersion(), account.merchantId())));
     }
 
@@ -196,6 +196,8 @@ public class AccountService {
         identity.put("theme", merchant.theme());
         identity.put("registrationEnabled", merchant.registrationEnabled());
         identity.put("commissionEnabled", merchant.commissionEnabled());
+        identity.put("referralRewardEnabled", merchant.referralRewardEnabled());
+        identity.put("referralRewardAmount", merchant.referralRewardAmount());
         identity.put("cryptoEnabled", merchant.cryptoEnabled());
         identity.put("onlinePaymentLinkEnabled", merchant.onlinePaymentLinkEnabled());
         return identity;
@@ -233,7 +235,7 @@ public class AccountService {
     }
 
     public void validateMemberPermissions(Principal p, java.util.List<String> permissions) {
-        var menus = Set.of("order_audit", "orders", "commissions", "bills", "customers", "products", "certificates", "categories", "payment_channels", "members");
+        var menus = Set.of("order_audit", "orders", "commissions", "bills", "credits", "customers", "products", "certificates", "categories", "payment_channels", "members");
         if (permissions == null || permissions.stream().anyMatch(menu -> menu == null || !menus.contains(menu)))
             throw ApiException.forbidden("A permission exceeds this merchant's authorization.");
     }

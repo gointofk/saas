@@ -29,9 +29,11 @@
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/merchant/MerchantTokenTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/merchant/PrdMerchantAdminPasswordTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/merchant/PrdMerchantIsolationTest.java
+/Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/merchant/PrdMerchantReferralRewardConfigTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/merchant/ShippingFeesTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/merchant/StorefrontSecurityTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/order/JdbcOrderRepositoryTest.java
+/Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/order/OrderCancelLockOrderTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/order/OrderDiscountTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/order/OrderParcelServiceTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/order/OrderQuantityPricingTest.java
@@ -48,6 +50,7 @@
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/order/PrdStagedPaymentTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/order/StagedPaymentServiceTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/payment/PrdPaymentChannelTest.java
+/Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/reward/PrdReferralRewardTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/support/PrdDatabaseTest.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/support/PrdTestFixture.java
 /Users/xuqijin/Documents/project/github.com/saas/backend/src/test/java/com/dailyactivity/support/TestFileServiceConfiguration.java

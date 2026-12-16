@@ -99,6 +99,9 @@ public interface OrderRepository {
 
     void updateOrderAmounts(long orderId, BigDecimal subtotal, BigDecimal discountAmount, BigDecimal total, Actor actorId);
 
+    void updateOrderAmounts(long orderId, BigDecimal subtotal, BigDecimal discountAmount,
+                            BigDecimal creditAmount, BigDecimal total, Actor actorId);
+
     void updateBillingVoid(long orderId, Actor actorId);
 
     void updateCommissionVoid(long orderId, Actor actorId);
@@ -114,7 +117,16 @@ public interface OrderRepository {
     record OrderCreate(String orderNo, String quoteTokenHash, long customerId, String customerCode, String customerName, String customerEmail,
                        String addressSnapshot, String recipientName, String city, String buyerNote, BigDecimal subtotal,
                        BigDecimal shippingFee, BigDecimal total, Long referrerId, String referrerName,
-                       BigDecimal commissionRate, Instant now, boolean commissionEnabledSnapshot) {
+                       BigDecimal commissionRate, Instant now, boolean commissionEnabledSnapshot,
+                       BigDecimal creditAmount) {
+        public OrderCreate(String orderNo, String quoteTokenHash, long customerId, String customerCode, String customerName, String customerEmail,
+                           String addressSnapshot, String recipientName, String city, String buyerNote, BigDecimal subtotal,
+                           BigDecimal shippingFee, BigDecimal total, Long referrerId, String referrerName,
+                           BigDecimal commissionRate, Instant now, boolean commissionEnabledSnapshot) {
+            this(orderNo, quoteTokenHash, customerId, customerCode, customerName, customerEmail, addressSnapshot,
+                    recipientName, city, buyerNote, subtotal, shippingFee, total, referrerId, referrerName,
+                    commissionRate, now, commissionEnabledSnapshot, BigDecimal.ZERO);
+        }
         public OrderCreate(String orderNo, String quoteTokenHash, long customerId, String customerCode, String customerName, String customerEmail,
                            String addressSnapshot, String recipientName, String city, String buyerNote, BigDecimal subtotal,
                            BigDecimal shippingFee, BigDecimal total, Long referrerId, String referrerName,
@@ -134,7 +146,21 @@ public interface OrderRepository {
                     String referrerName, BigDecimal commissionRate, Instant createdAt, Instant completedAt,
                     Instant updatedAt, Instant cancelledAt, String auditStatus, Long auditedByUserId,
                     String auditedByName, Instant auditedAt, String auditRemark, BigDecimal paidAmount,
-                    boolean paymentLinkRequested) {}
+                    boolean paymentLinkRequested, BigDecimal creditAmount) {
+        public OrderRow(long id, String orderNo, long customerId, String customerCode, String customerName,
+                        String customerEmail, String status, String paymentStatus, String addressSnapshot,
+                        String recipientName, String city, String buyerNote, String internalNote, BigDecimal subtotal, BigDecimal shippingFee, BigDecimal discountAmount, BigDecimal total, Long referrerId,
+                        String referrerName, BigDecimal commissionRate, Instant createdAt, Instant completedAt,
+                        Instant updatedAt, Instant cancelledAt, String auditStatus, Long auditedByUserId,
+                        String auditedByName, Instant auditedAt, String auditRemark, BigDecimal paidAmount,
+                        boolean paymentLinkRequested) {
+            this(id, orderNo, customerId, customerCode, customerName, customerEmail, status, paymentStatus,
+                    addressSnapshot, recipientName, city, buyerNote, internalNote, subtotal, shippingFee,
+                    discountAmount, total, referrerId, referrerName, commissionRate, createdAt, completedAt,
+                    updatedAt, cancelledAt, auditStatus, auditedByUserId, auditedByName, auditedAt,
+                    auditRemark, paidAmount, paymentLinkRequested, BigDecimal.ZERO);
+        }
+    }
 
     record ItemRow(long id, long productId, String sku, String name, String productType, int quantity,
                    BigDecimal unitPrice, BigDecimal lineAmount) {

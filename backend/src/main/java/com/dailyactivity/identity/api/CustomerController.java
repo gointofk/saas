@@ -65,6 +65,12 @@ public class CustomerController {
         service.password(AuthSupport.principal(r, "seller"), id, b.password(), b.confirmation());
     }
 
+    @RequireMenu("customers")
+    @DeleteMapping("/admin/customers")
+    public void delete(@RequestBody(required = false) CustomerDeleteRequest b, HttpServletRequest r) {
+        service.delete(AuthSupport.principal(r, "seller"), b == null ? null : b.ids());
+    }
+
     @GetMapping("/customer/referrals")
     public List<Map<String, Object>> referrals(HttpServletRequest r) {
         return service.referrals(AuthSupport.principal(r, "customer"));
@@ -73,5 +79,8 @@ public class CustomerController {
     @GetMapping("/customer/referrals/summary")
     public Map<String, Object> referralSummary(HttpServletRequest r) {
         return service.referralSummary(AuthSupport.principal(r, "customer"));
+    }
+
+    public record CustomerDeleteRequest(List<Long> ids) {
     }
 }

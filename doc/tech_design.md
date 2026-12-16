@@ -2,8 +2,8 @@
 
 | 项目 | 内容 |
 | --- | --- |
-| 版本 / 日期 | V2.3 / 2026-12-10 |
-| 需求基线 | [prd_v1.md](prd_v1.md)，正文标注 V1.12；当前前端实现为 `frontend/src/App.vue` 单 SPA，客户/后台按 pathname 分区 |
+| 版本 / 日期 | V2.5 / 2026-12-16 |
+| 需求基线 | [prd_v1.md](prd_v1.md)，正文标注 V1.14；当前前端实现为 `frontend/src/App.vue` 单 SPA，客户/后台按 pathname 分区 |
 | 适用范围 | 商户目录与业务数据完全隔离的 SaaS 商城；低并发首版 |
 | 文档性质 | 可用于开发拆分、接口评审、数据库设计和验收的技术方案；不表示系统已经实现或测试通过 |
 | 规则优先级 | 本次用户技术要求 > PRD 已确认业务规则（B）> PRD 实施建议（E）> Demo 现状（D） |
@@ -55,6 +55,10 @@
 | 分页 | 所有分页固定每页 10 条，包括客户/后台列表、弹窗、历史和候选搜索；pageSize 缺省为 10，其他值报错，不提供大小切换 |
 | 同步导出 | 最多 10,000 条输出明细行；超限明确拒绝，不静默截断、不转异步任务 |
 | 统计 | 顶部为授权范围全量统计、不随筛选；客户订单记录底部随筛选；取消单不计应收有效金额 |
+| 邀请注册奖励 | 新商户默认关闭、默认金额 `10.00` USD；金额非负且最多两位小数，开启时必须大于 0；每成功邀请 1 位同商户客户注册发放 1 次，金额保存注册时快照；仅可抵扣当前商户订单，不可提现、转账或跨商户使用；与比例佣金独立叠加 |
+| 邀请奖励清空 | 商家在客户管理弹窗执行，要求 `customers` 菜单和 trim 后 1～500 字原因；存在冻结余额时拒绝；清空可用余额并禁止继续获奖，已有订单不取消，后续奖励记录为 `blocked` |
+| 邀请奖励撤回 | 具备 `credits` 菜单的商家可从获取记录撤回本商户 `issued` 奖励；锁奖励与客户账户，仅在可用余额不少于奖励金额时扣减可用余额、状态改为 `withdrawn` 并追加 `withdraw` 流水；不改变冻结余额、禁止获奖标记或已有订单 |
+| 客户批量删除 | 客户管理支持勾选当前页并二次确认后批量软删除，单次 1～100 个正整数 ID；任一 ID 不存在或不属于当前商户时整批回滚；成功后 `deleted=id`、`active=0`、`auth_version+1`，列表不再显示，历史订单、资金与奖励记录保留 |
 
 不增加退款、核验拒绝流程、补退差额、预占库存、预购、拆成多个订单、自动物流、客户确认收货、自动通知、自动链上核验、自动打款、提现、异步导出或独立按钮审批权限。
 
@@ -95,6 +99,7 @@ backend/
     payment/         # 渠道、付款申报、人工收款确认
     certificate/     # COA、绑定、完成快照
     commission/      # 计提、单笔与批量结算
+    reward/          # 邀请注册奖励、客户抵扣账户、冻结/使用/退回与清空
     billing/         # 应收应付查询、统计
     export/          # 后台同步 CSV 导出
     file/            # 上传校验、本地落盘、文件名和上传凭证
@@ -106,7 +111,10 @@ doc/
   init_mysql56.sql   # 完整空库初始化
   upgrade_customer_registration.sql # 既有数据库的邮箱注册表、字段升级
   upgrade_customer_request_count.sql # 既有数据库的客户日请求统计字段和索引升级
+  upgrade_customer_management.sql # 既有数据库的客户最近访问 IP 字段升级
   upgrade_public_coa_indexes.sql # 既有数据库的单次人工索引升级
+  upgrade_referral_rewards.sql # 既有数据库的邀请奖励字段与四张表升级
+  upgrade_seller_credits.sql # 既有数据库的抵扣金菜单权限与全局查询索引升级
 frontend/
   src/App.vue        # 客户侧和后台页面、pathname 路由
   src/lib/api.ts     # API、Bearer 和请求期间按钮禁用
@@ -122,15 +130,16 @@ frontend/
 | 服务 | 主要职责 | 原子写入范围 |
 | --- | --- | --- |
 | AccountService | 建号、资料、启停、密码、权限 | 账号、权限、认证版本 |
-| CustomerRegistrationService / CustomerRegistrationTransaction | 按商城域名发送验证码并完成自助建号 | 单次验证码、已验证邮箱、买家账号和客户码 |
+| CustomerRegistrationService / CustomerRegistrationTransaction | 按商城域名发送验证码并完成自助建号；佣金或邀请奖励任一开启时解析邀请码并建立推荐关系，奖励开启时同事务发放注册奖励 | 单次验证码、已验证邮箱、买家账号、客户码、推荐关系、注册奖励记录与邀请人余额/流水 |
 | AddressService | 地址与默认地址维护 | 客户锁、地址集合 |
-| OrderService | 创建、编辑、取消 | 订单/行、订单号、库存/流水、佣金、事件、购物车 |
+| OrderService | 创建、编辑、取消、审核与打回审核 | 订单/行、订单号、库存/流水、佣金、事件、购物车、订单奖励冻结/使用/退回/重冻 |
 | PaymentService | 申报、确认收款 | 付款事实、订单支付状态、事件 |
 | OrderService / OrderParcelService | 分包打包、发货、收货、整单完成 | 包裹分配、状态、事件、附件与整体里程碑；完成时写 COA 快照 |
 | CertificateService | 元数据、文件替换、转移绑定 | COA、有效/历史绑定 |
 | CommissionService | 单笔/批量登记线下结算 | 计提状态、结算批次/明细 |
 | BillingService | 应收应付统一列表与统计 | 只读 SQL，不创建数据库视图、不刷新写入财务事实 |
 | ExportService | 后台筛选、权限校验、同步 CSV | 导出行数上限和文件生成 |
+| ReferralRewardService | 注册发奖、奖励余额查询、订单抵扣冻结、审核通过/拒绝/重审联动、商家清空与禁止获奖 | 奖励记录、客户奖励账户、追加流水、订单抵扣申请；与订单/注册事务同提交 |
 | 配置属性类 | 读取与校验 YAML 应用配置及注册安全密钥 | 认证、报价、文件、注册和导出配置读取；商户 SMTP 与运费保存在商户配置表 |
 
 ## 3. 身份、JWT 与权限
@@ -194,7 +203,7 @@ frontend/
 
 ### 3.3 菜单权限及数据归属
 
-后台菜单码固定为 `order_audit`、`orders`、`commissions`、`bills`、`customers`、`products`、`certificates`、`categories`、`payment_channels`、`members`。每个商家后台账号都保存于 seller 表；拥有某菜单即拥有该菜单的全部操作，不设额外按钮授权或字段脱敏规则。商户 `commission_enabled` 是独立于成员菜单权限的功能开关；关闭时服务端拒绝佣金业务接口并隐藏佣金相关数据，重新开启后可恢复查看保留的历史记录。运费按 V1～V6 客户等级从 merchant.shipping_fee_v1～shipping_fee_v6 及可选 free_shipping_threshold_v1～free_shipping_threshold_v6 读取，由平台管理员在商户管理页维护，不设独立商城设置菜单；`payment_channels` 权限仅管理本商户的收款渠道，客户可用的加密货币/线上支付链接开关、可选 WhatsApp 售后号码及可选 Telegram 社区链接也由平台管理员在商户管理页控制。
+后台菜单码固定为 `order_audit`、`orders`、`commissions`、`bills`、`credits`、`customers`、`products`、`certificates`、`categories`、`payment_channels`、`members`。每个商家后台账号都保存于 seller 表；拥有某菜单即拥有该菜单的全部操作，不设额外按钮授权或字段脱敏规则。商户 `commission_enabled` 是独立于成员菜单权限的功能开关；关闭时服务端拒绝佣金业务接口并隐藏佣金相关数据，重新开启后可恢复查看保留的历史记录。运费按 V1～V6 客户等级从 merchant.shipping_fee_v1～shipping_fee_v6 及可选 free_shipping_threshold_v1～free_shipping_threshold_v6 读取，由平台管理员在商户管理页维护，不设独立商城设置菜单；`payment_channels` 权限仅管理本商户的收款渠道，客户可用的加密货币/线上支付链接开关、可选 WhatsApp 售后号码及可选 Telegram 社区链接也由平台管理员在商户管理页控制。
 
 商户 Admin 是拥有本商户获批菜单的 seller 用户；平台身份独立。每商户保留至少一个有效 members 持有者。客户等级仍为 V1～V6。
 
@@ -204,7 +213,7 @@ frontend/
 
 登录入口执行基础频率限制：Nginx 按真实客户端 IP 限速，单应用内按规范化 email/account 和可信回环 Nginx 写入的客户端 IP 做短时失败计数；建议 5 分钟内 10 次失败后短时限制，返回 429。内存计数是防滥用状态，不是登录会话。错误凭证、不存在账号和禁用账号统一文案。首个拥有全部菜单权限的 seller 用户由一次性受控初始化创建，不提交默认密码。
 
-买家请求量只统计已通过 AuthFilter 且 `Principal.userType=customer` 的请求，包括业务失败响应，不统计登录前失败、商家或平台请求。请求结束阶段按小时写入当前进程的 `ConcurrentHashMap<customer_id, LongAdder>`；整点后切换新桶，下一小时批量把上一小时计数同步到 `user.daily_request_count` 和 `request_count_date`。同步时同一 UTC 日累加、跨日重置，并在新的访问时间晚于原值时更新 `last_login_at`，使客户列表的“最近访问”显示日期和当日请求次数。内存只保留当前小时及有限的待同步窗口，与请求总量和全天用户数无关；数据库不可用时保留有限窗口并记录错误，不阻塞请求链路。
+买家请求量只统计已通过 AuthFilter 且 `Principal.userType=customer` 的请求，包括业务失败响应，不统计登录前失败、商家或平台请求。请求结束阶段按小时写入当前进程的 `ConcurrentHashMap<customer_id, Access>`，同时按最新时间保留本小时的客户端 IP；客户端地址通过 `TrustedClientIpResolver` 解析，只有来自可信回环代理的请求才采用 `X-Forwarded-For` 首地址。整点后切换新桶，下一小时批量把上一小时计数同步到 `user.daily_request_count` 和 `request_count_date`，并在访问时间不早于现有记录时更新 `user.last_visit_ip`。同步时同一 UTC 日累加、跨日重置，并在新的访问时间晚于原值时更新 `last_login_at`，使客户列表的“最近访问”显示日期、当日请求次数和最近 IP。客户成功登录时也原子更新 `last_login_at` 与 `last_visit_ip`；延迟到达的旧访问同步只能按时间戳覆盖更旧记录，不能覆盖更新的登录 IP。内存只保留当前小时及有限的待同步窗口，与请求总量和全天用户数无关；数据库不可用时保留有限窗口并记录错误，不阻塞请求链路。
 
 ### 3.4 商户上下文与平台身份（V1.9）
 
@@ -251,15 +260,18 @@ flowchart LR
 
 审核状态与履约、付款、佣金状态分开保存。新单 pending 审核；客户可对任何非取消且 unpaid/partially_paid 的订单申报付款，不要求审核通过，审核决定也不改写支付状态。审核通过后才进入后台订单、应收与佣金。拒绝时同时将订单状态置为 cancelled，并按当前订单行回补库存；客户审核前取消同样取消订单、回补库存并标记 withdrawn。`void` 是内部计提有效性状态，用于保留取消历史，不新增客户佣金支付流程；订单新增部分支付状态独立于佣金状态。无推荐人或下单锁定费率为 0% 的订单不生成计提行，后续提高费率不追补旧单。
 
+邀请奖励使用独立的客户抵扣账户和订单抵扣申请状态机：`frozen`（下单冻结）→ `used`（审核通过转为已使用），`frozen` → `refunded`（审核拒绝或审核前取消退回），`used` → `frozen`（已审核订单打回审核时重新冻结，`attempt_no` 加 1）。奖励抵扣与比例佣金无关，抵扣不改变佣金基数。邀请奖励全额覆盖 `S + F` 时，订单 `payment_status` 创建即为 `paid`，但 `order_status=pending`、`audit_status=pending`；接口按 `credit_amount > 0 && total_amount = 0 && status = pending && audit_status = pending` 计算 `creditAuditPending=true`，该字段不另存数据库列。该订单仍需人工审核，客户不显示付款入口，不能提交或确认 0 元收款；审核通过后转为普通已审核订单，审核前允许按待审核规则编辑或取消。
+
 | 操作 | 允许条件 | 必填 / 限制 |
 | --- | --- | --- |
-| 订单审核 | `order_audit` 权限，audit_status=pending | 审核通过/拒绝一次；记录审核人、时间和备注；通过时创建应收及佣金计提，拒绝时回补库存 |
-| 审核前商家编辑 | `order_audit` 权限，audit_status=pending + order_status=pending | 未付款可增删商品、改数量/单价；至少保留一行；改价原因必填；付款已申报仍可编辑正品和金额，原申报保留；实际存在收款才锁定金额 |
-| 客户编辑 | 本人，pending + unpaid 且未拒绝/撤回、尚无包裹 | 待审核可改已有正品数量、地址、买家备注；审核通过后仅可改地址和备注，商品明细及单价冻结；赠品只读 |
-| 客户取消 | 本人，pending + unpaid、尚无包裹且佣金未结算 | 回补当前有效行数量一次；待审核订单转 withdrawn；无后台取消入口 |
-| 商家编辑 | orders 权限，审核通过且 order_status=pending、尚无包裹 | 审核通过后商品增删、数量和单价全部禁止修改（含零价赠品）；允许范围内可修改地址和备注；待验证/部分支付/已付清只能改非金额信息及规定的零价赠品 |
-| 客户付款申报 | 本人，非 cancelled + unpaid/partially_paid，审核状态不限 | 有效渠道、交易号、本次 declaredAmount、总额快照及必填版本 |
-| 商家确认收款 | orders 权限，审核通过、非 cancelled、未付清 | 最终交易号、本次 receivedAmount、总额快照、必填版本及申报 ID；差异原因必填；直接登记需有效渠道 |
+| 订单审核 | `order_audit` 权限，audit_status=pending | 审核通过/拒绝一次；记录审核人、时间和备注；通过时创建应收及佣金计提并将奖励申请从 `frozen` 转 `used`，拒绝时回补库存并将奖励退回 `refunded` |
+| 审核前商家编辑 | `order_audit` 权限，audit_status=pending + order_status=pending | 未付款可增删商品、改数量/单价和优惠；至少保留一行；改价原因必填；付款已申报仍可编辑正品和金额，原申报保留；实际存在收款才锁定金额；奖励抵扣 C 固定，`D+C` 不得超过 `S+F` |
+| 客户编辑 | 本人，pending + (unpaid 或 `creditAuditPending`) 且未拒绝/撤回、尚无包裹 | 待审核可改已有正品数量、地址、买家备注；审核通过后仅可改地址和备注，商品明细及单价冻结；赠品只读；奖励抵扣 C 不变 |
+| 客户取消 | 本人，pending + (unpaid 或 `creditAuditPending`)、尚无包裹且佣金未结算 | 回补当前有效行数量一次；待审核订单转 withdrawn；已冻结奖励退回；审核通过后不可取消；无后台取消入口 |
+| 商家编辑 | orders 权限，审核通过且 order_status=pending、尚无包裹 | 审核通过后商品增删、数量和单价全部禁止修改（含零价赠品）；允许范围内可修改地址和备注；待验证/部分支付/已付清只能改非金额信息及规定的零价赠品；奖励抵扣 C 不变 |
+| 客户付款申报 | 本人，非 cancelled + unpaid/partially_paid，审核状态不限 | 有效渠道、交易号、本次 declaredAmount、总额快照及必填版本；现金应付必须大于 0 |
+| 商家确认收款 | orders 权限，审核通过、非 cancelled、未付清 | 最终交易号、本次 receivedAmount、总额快照、必填版本及申报 ID；差异原因必填；直接登记需有效渠道；奖励全额抵扣的 0 元订单不可登记收款 |
+| 打回审核 | orders 权限，审核通过 + order_status=pending + 无包裹 + 佣金未结算 | 必填版本；重开审核并清除本轮审核资料；已使用奖励重新冻结且 `attempt_no` 加 1 |
 | 打包 | orders 权限，审核通过、有未分配商品、非终态 | 每包至少一件商品、正整数数量及本节点至少 1 图；必填订单版本 |
 | 发货 | orders 权限，打开本单 packed 包裹 | 运单号必填，承运商和快递面单选填；已提交面单须有效；逐包操作 |
 | 收货 | orders 权限，打开本单 shipped 包裹 | 二次确认、必填订单版本，不强制图片；逐包操作 |
@@ -280,7 +292,8 @@ Java 全部使用 `BigDecimal`，数据库金额 `DECIMAL(18,2)`、百分比 `DE
 订单运费 F = 创建时按客户等级及优惠前商品小计计算的实际运费快照；达到免邮门槛时为 0，否则为该等级基础运费
 订单优惠 D = 审核编辑时给予的固定商品优惠额（默认 0.00）
 优惠前合计 G = S + F
-订单总额 / 最终应付 T = S + F - D
+邀请奖励抵扣 C = 下单时 min(客户可用奖励余额, S + F)，创建时冻结并保存订单快照
+订单总额 / 最终现金应付 T = S + F - D - C
 累计实收 R = SUM(本订单已确认 receipt.received_amount)
 剩余待收 = T - R
 佣金基数 B = S - D（优惠后商品小计，不含运费）
@@ -288,11 +301,13 @@ Java 全部使用 `BigDecimal`，数据库金额 `DECIMAL(18,2)`、百分比 `DE
 汇总佣金 = 各单已舍入 K 之和
 ```
 
-示例：S=200、F=20、费率 5%，T=220、K=10；20 仅为示例，不是生产默认运费。两笔 S=0.05、费率 10%，佣金分别 0.01，合计 0.02。缺失成本保存 NULL，不推算利润。
+示例：S=200、F=20、费率 5%、无奖励时，T=220、K=10；有 10 奖励抵扣时，T=210、佣金基数仍为 200、K 仍为 10。20 仅为示例，不是生产默认运费。两笔 S=0.05、费率 10%，佣金分别 0.01，合计 0.02。缺失成本保存 NULL，不推算利润。
 
 待审核编辑不受付款申报限制；原始申报金额、订单总额和本笔渠道快照保留。实际确认收款后锁定正品及订单金额。审核通过后商品集合、数量、单价及金额在所有付款状态下均冻结。客户转账提示按 `roundHalfUp(本次付款金额 × (1 + rate / 100), 2)` 计算，申报和收款金额表示本次抵扣订单款，不包含附加费。
 
-优惠在待审核订单的编辑保存事务内生效，要求 `order_audit` 权限、尚不存在确认收款；可在待审核期间设置、修改或清除优惠，付款申报不限制。`PATCH /admin/order-audits/{id}` 新增可选 `discountAmount`，省略沿用已有优惠；完整商品集合、优惠和 expectedUpdatedAt 同时提交。优惠为最多两位小数的非负 USD 金额，不能超过编辑后商品小计，正数优惠后应付必须大于 0。订单行锁与版本校验保护优惠、付款申报及编辑并发；先校验新金额，再写库存和商品。优惠不分摊至商品行，不修改运费，佣金按优惠后商品小计（S-D）计算。审核编辑的 `audit_updated` 内部事件记录商品、优惠和应付前后快照、操作者及时间，客户通过订单金额字段读取优惠。审核弹窗只读展示已保存金额，审核决定默认沿用优惠；优惠保存后客户可独立申报，申报后仍可变更优惠，原申报保持历史金额，按最新应付通过或拒绝审核。通过后优惠额、商品明细和金额固定，后续资料编辑保留财务快照。为兼容既有接口，审核决定的可选优惠字段仍接受尚无收款的待审核订单的新优惠，仅 approved 时允许变更，并保留 `audit_discounted` 内部事件；新前端使用编辑接口保存优惠。
+优惠在待审核订单的编辑保存事务内生效，要求 `order_audit` 权限、尚不存在确认收款；可在待审核期间设置、修改或清除优惠，付款申报不限制。`PATCH /admin/order-audits/{id}` 新增可选 `discountAmount`，省略沿用已有优惠；完整商品集合、优惠和 expectedUpdatedAt 同时提交。优惠为最多两位小数的非负 USD 金额，不能超过编辑后商品小计；无奖励抵扣时正数优惠后应付必须大于 0，有奖励抵扣时允许现金应付降为 0。订单行锁与版本校验保护优惠、付款申报及编辑并发；先校验新金额，再写库存和商品。优惠不分摊至商品行，不修改运费，佣金按优惠后商品小计（S-D）计算。审核编辑的 `audit_updated` 内部事件记录商品、优惠和应付前后快照、操作者及时间，客户通过订单金额字段读取优惠。审核弹窗只读展示已保存金额，审核决定默认沿用优惠；优惠保存后客户可独立申报，申报后仍可变更优惠，原申报保持历史金额，按最新应付通过或拒绝审核。通过后优惠额、商品明细和金额固定，后续资料编辑保留财务快照。为兼容既有接口，审核决定的可选优惠字段仍接受尚无收款的待审核订单的新优惠，仅 approved 时允许变更，并保留 `audit_discounted` 内部事件；新前端使用编辑接口保存优惠。
+
+邀请奖励抵扣 `C` 在下单事务中锁定客户奖励账户后计算并冻结，待审核编辑不改变 `C`。金额约束为 `0 ≤ D ≤ S`、`D + C ≤ S + F`，最终现金应付允许为 0；仅当不存在奖励抵扣（`C=0`）且 `D>0` 时，`T` 必须大于 0。现金应付由 0 变为正数或由正数变为 0 时，订单支付状态在同一更新语句中在 `paid`/`unpaid` 间切换，但审核状态仍由审核流程决定。奖励抵扣不参与佣金基数、佣金计提、应收账单收款或平台收款统计；平台可独立配置奖励开关和金额，金额必须非负、最多两位小数，开启时必须大于 0，新商户默认关闭且默认金额为 `10.00`。
 
 ### 4.3 快照时点
 
@@ -304,6 +319,7 @@ Java 全部使用 `BigDecimal`，数据库金额 `DECIMAL(18,2)`、百分比 `DE
 | 商品 ID / SKU / 名称 / 类型 / 成交价 / 成本 | 加入订单时 | 已有行按快照类型校验；订单行保存变更前后的业务快照；后加行使用当时资料 |
 | 运费 / USD | 创建订单 | 改地址、改商品、更新商户配置均不替换旧单运费 |
 | 优惠额 / 最终应付 | 待审核且尚无确认收款时编辑保存 | 待审核时可再次调整优惠，申报不阻止编辑，审核通过后优惠额固定；审核通过后商品和金额冻结，资料编辑保留原优惠和应付；旧单优惠默认 0 |
+| 邀请奖励抵扣 / 奖励申请 | 创建订单并选择使用时；奖励金额在注册发放时 | 订单保存 `credit_amount` 快照，编辑商品、优惠或审核均不改写；冻结/使用/退回状态独立保留，打回审核重新冻结并递增尝试次数；注册奖励保存当时金额快照，不随平台配置变化重算 |
 | 收货地址 | 创建或合法订单编辑 | 与地址簿独立；删除地址不影响订单 |
 | 推荐人 / 下单客户 / 费率 / 关系版本 | 创建订单 | 关系和费率变更只影响新订单；无推荐不追补 |
 | 渠道名称 / 币种 / 网络 / 地址 / 说明 / 二维码 file_uuid | 付款申报或商家直接确认 | 不因当前渠道改动、停用或软删除而改变 |
@@ -337,7 +353,7 @@ Java 全部使用 `BigDecimal`，数据库金额 `DECIMAL(18,2)`、百分比 `DE
 
 买家 user 表仅保存商户、邮箱、姓名、密码、客户码、类型、等级、推荐关系、费率、状态和认证属性；seller 表保存商户、登录账号、姓名、密码、merchant_admin 标记、状态和认证属性；admin 表保存平台登录账号、姓名、密码、状态和认证属性。merchant_admin 默认 0，仅平台开通商户时创建的初始 seller 为 1。买家邮箱按 (merchant_id,email) 唯一，客户推荐码在 user 表全局唯一且长度为 3～8；seller.account 和 admin.account 分别在各自表内唯一，可使用相同账号名。三表无共用身份主表、无 user_type 列。客户业务 customer_id/referrer_id 指向 user.id；seller_permission.seller_id 只指向 seller.id。
 
-商家后台建号仍使用原客户服务并按商家提供的资料创建；自助注册使用相同的 `user` 表与唯一约束，固定 `customer_type=regular`，价格等级取注册事务锁定的商户 `customer_registration_default_tier`，立即启用并记录 `email_verified_at`。该配置由平台管理员按商户设置为 V1～V6，新商户默认为 V1。佣金开启时邀请码为选填；填写时服务端按 Host 商户范围锁定查找有效（`active=1` 且 `deleted=0`）的 `user.code`，将其 ID 写入 `referrer_id`、`commission_rate=7.00`，邀请码不跨商户解析且不影响注册默认等级；留空时创建无推荐关系且佣金率为 NULL 的客户，停用客户的邀请码按无效处理。佣金关闭时邀请码字段不展示且服务端拒绝非空值。邮箱由商家后台修改时清空该验证时间；现有商家创建账号不要求补验。每商户 SMTP 参数保存在 `merchant_email_settings`；密码以 AES-GCM 密文保存，公开商城配置及平台商户列表只返回是否已配置，不回传密文。`merchant.crypto_payment_enabled` 与 `merchant.online_payment_link_enabled` 分别控制客户可用的加密货币和线上链接方式，默认值分别为 1 和 0，由平台管理员在平台商户管理页维护；商家成员仅可维护具体收款渠道。
+商家后台建号仍使用原客户服务并按商家提供的资料创建；自助注册使用相同的 `user` 表与唯一约束，固定 `customer_type=regular`，价格等级取注册事务锁定的商户 `customer_registration_default_tier`，立即启用并记录 `email_verified_at`。该配置由平台管理员按商户设置为 V1～V6，新商户默认为 V1。佣金开关或邀请奖励开关任一开启时邀请码为选填；填写时服务端按 Host 商户范围锁定查找有效（`active=1` 且 `deleted=0`）的 `user.code`，将其 ID 写入 `referrer_id`、`commission_rate=0.00`，邀请码不跨商户解析且不影响注册默认等级；留空时创建无推荐关系且佣金率为 NULL 的客户，停用客户的邀请码按无效处理。两个开关均关闭时邀请码字段不展示且服务端拒绝非空值。商户开启邀请奖励时，注册事务在创建客户后读取锁定商户行的奖励配置，向邀请人账户发放固定金额并写入 `referral_reward`、`customer_credit_account` 与 `customer_credit_ledger`；奖励关闭时不发放，重开不补发。邮箱由商家后台修改时清空该验证时间；现有商家创建账号不要求补验。每商户 SMTP 参数保存在 `merchant_email_settings`；密码以 AES-GCM 密文保存，公开商城配置及平台商户列表只返回是否已配置，不回传密文。`merchant.crypto_payment_enabled` 与 `merchant.online_payment_link_enabled` 分别控制客户可用的加密货币和线上链接方式，默认值分别为 1 和 0，由平台管理员在平台商户管理页维护；商家成员仅可维护具体收款渠道。
 
 `customer_registration_challenge` 是短期认证数据，不是业务数据或会话表。每个商户/邮箱最多保留一条当前验证码摘要、有效期、重发时间、失败次数和消费时间；MySQL 行锁使并发验证码校验与账号创建串行。过期挑战由定时清理删除。
 
@@ -361,6 +377,10 @@ erDiagram
     product ||--o{ stock_movement : movements
     sales_order ||--o{ payment_submission : submitted
     sales_order ||--o{ payment_receipt : received
+    user ||--o| customer_credit_account : owns_credit
+    user ||--o{ referral_reward : invites
+    sales_order ||--o| order_credit_application : applies_credit
+    user ||--o{ customer_credit_ledger : credit_history
     sales_order ||--o{ order_parcel : fulfills
     order_parcel ||--|{ order_parcel_item : allocates
     order_item ||--o{ order_parcel_item : split_quantity
@@ -384,12 +404,12 @@ erDiagram
 
 | 表 | 业务字段 | 索引与约束 |
 | --- | --- | --- |
-| `user` | merchant_id、email(128)、name(100)、password_hash、code(8)、customer_type、price_tier、referrer_id、commission_rate、active、auth_version、last_login_at、daily_request_count、request_count_date、审计与软删除 | U(merchant_id,email)、U(code)、I(request_count_date,daily_request_count)；邮箱小写，客户码大写，客户推荐只能指向同商户 user；日请求计数仅由认证请求同步任务维护 |
+| `user` | merchant_id、email(128)、name(100)、password_hash、code(8)、customer_type、price_tier、referrer_id、commission_rate、active、auth_version、last_login_at、`last_visit_ip VARCHAR(64)?`、daily_request_count、request_count_date、审计与软删除 | U(merchant_id,email)、U(code)、I(request_count_date,daily_request_count)；邮箱小写，客户码大写，客户推荐只能指向同商户 user；自助注册客户 `commission_rate=0.00`；日请求计数仅由认证请求同步任务维护；最近 IP 由客户登录或已认证请求的小时同步更新，旧同步不得覆盖更新时间更晚的 IP |
 | `seller` | merchant_id、account(64)、name(100)、password_hash、merchant_admin(默认 0)、active、auth_version、last_login_at、审计与软删除 | U(account)，账号小写；平台创建商户时标记初始 seller，成员接口保护其资料和状态 |
 | `admin` | account(64)、name(100)、password_hash、active、auth_version、last_login_at、审计与软删除 | U(account)，账号小写；无 merchant_id，不进入商户成员管理 |
 | `seller_permission` | seller_id、menu_code、创建/修改时间、操作者 ID 与类型、deleted | U(seller_id,menu_code,deleted)，撤权软删除，重新授权新增行 |
 | `customer_address` | `customer_id`（`user.id`，必须为 customer）；`recipient_name VARCHAR(100)`；`street VARCHAR(200)`；`apt VARCHAR(100)?`；`city/region VARCHAR(100)`（region 可空）；`postal_code VARCHAR(20)`；`phone VARCHAR(32)`；`is_default BOOLEAN` | I(customer_id,deleted,id)、I(customer_id,deleted,is_default,id)；应用事务保证每客户最多一个有效默认地址 |
-| `permission_menu` | menu_code、name、sort_no | U(menu_code)；内置 10 个菜单 |
+| `permission_menu` | menu_code、name、sort_no | U(menu_code)；内置 11 个菜单（含 `credits` 抵扣金） |
 
 客户码由应用使用安全随机数从 `0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ` 生成三位 Base36 字符串，并统一保存为大写；`000` 为合法码，比较不区分大小写。共 36³ = 46,656 个候选码。后台建号和自助注册均先查询 U(code) 是否已占用，冲突则重新生成并再次检测；插入时继续依赖唯一索引兜底并发冲突，有限重试仍无法分配时返回明确系统错误。商家编辑客户时可提交 3～8 位 `[0-9A-Z]` 推荐码，服务端 trim、转大写并校验全局唯一，未提交时保持原码。客户当前 code 不因软删除释放，已软删除客户保留其删除时占用的 code；商家改码前的旧码不建立历史占用表。
 
@@ -415,7 +435,7 @@ erDiagram
 
 | 表 | 业务字段 | 索引与约束 |
 | --- | --- | --- |
-| `sales_order` | `order_no VARCHAR(64)`；`customer_id`；`customer_code/name/email_snapshot`；`order_status VARCHAR(16)`；`audit_status VARCHAR(16)`（pending/approved/rejected/withdrawn）；`audited_by_user_id/audited_at/audit_remark VARCHAR(1000)?`；`payment_status VARCHAR(32)`；`currency`；`subtotal/shipping_fee/discount_amount/total_amount DECIMAL(18,2)（discount_amount 默认 0）`；`address_snapshot TEXT`；`recipient_name/city` 检索冗余；`buyer_note/internal_note VARCHAR(1000)?`；`commission_enabled_snapshot TINYINT NOT NULL DEFAULT 1`；`referrer_id_snapshot?`；`referrer_name_snapshot?`；`commission_rate_snapshot?`；`completed_at/cancelled_at/coa_captured_at?` | U(order_no)；I(customer_id,created_at,id)，I(created_at,id)，I(customer_id,payment_status,created_at,id)，I(payment_status,created_at,id)，I(order_status,created_at,id)，I(audit_status,created_at,id)；T=S+F-D，discount_amount 在尚无收款的待审核订单编辑保存时生效，付款申报不锁定审核金额，审核通过后优惠额固定，shipping_fee 为下单时唯一运费快照；佣金开关和有效费率按创建订单时状态快照；currency=USD；订单无软删除 |
+| `sales_order` | `order_no VARCHAR(64)`；`customer_id`；`customer_code/name/email_snapshot`；`order_status VARCHAR(16)`；`audit_status VARCHAR(16)`（pending/approved/rejected/withdrawn）；`audited_by_user_id/audited_at/audit_remark VARCHAR(1000)?`；`payment_status VARCHAR(32)`；`currency`；`subtotal/shipping_fee/discount_amount/credit_amount/total_amount DECIMAL(18,2)（discount_amount、credit_amount 默认 0）`；`address_snapshot TEXT`；`recipient_name/city` 检索冗余；`buyer_note/internal_note VARCHAR(1000)?`；`commission_enabled_snapshot TINYINT NOT NULL DEFAULT 1`；`referrer_id_snapshot?`；`referrer_name_snapshot?`；`commission_rate_snapshot?`；`completed_at/cancelled_at/coa_captured_at?` | U(order_no)；I(customer_id,created_at,id)，I(created_at,id)，I(customer_id,payment_status,created_at,id)，I(payment_status,created_at,id)，I(order_status,created_at,id)，I(audit_status,created_at,id)；`T=S+F-D-C`，`credit_amount` 为下单奖励抵扣快照，编辑不改变；discount_amount 在尚无收款的待审核订单编辑保存时生效，付款申报不锁定审核金额，审核通过后优惠额固定，shipping_fee 为下单时唯一运费快照；佣金开关和有效费率按创建订单时状态快照；奖励全额抵扣时 `payment_status=paid` 但仍待审核；currency=USD；订单无软删除 |
 | `order_item` | `order_id`；`product_id`；`sku/name/type_snapshot`；`quantity INT`；`unit_price/line_amount`；`unit_cost_snapshot?`；`price_source VARCHAR(16)`（增加 quantity_price）；`price_tier_snapshot?`；`sort_no` | U(order_id,product_id,deleted)，I(order_id,deleted,sort_no,id)，I(product_id,order_id)；同单相同商品合并一有效行；删除行软删除并保留业务快照 |
 | `order_parcel` | `order_id`；`parcel_uuid CHAR(36)`；`parcel_no INT`；`status VARCHAR(16)`（packed/shipped/received/repacked）；`tracking_no VARCHAR(128)?`；`carrier VARCHAR(64)?`；`packed_at/shipped_at/received_at DATETIME(6)?`；创建/修改审计 | U(parcel_uuid)，U(order_id,parcel_no)，I(order_id,status)，I(tracking_no)；包裹编号递增，归档不复用；不保存金额或历史来源标记 |
 | `order_parcel_item` | `parcel_id`；`order_item_id`（订单行快照）；`quantity INT` | U(parcel_id,order_item_id)，I(order_item_id)；正整数；订单行可跨包，总量守恒；不重复变动库存 |
@@ -425,11 +445,11 @@ erDiagram
 | `payment_submission` | order_id/customer_id/channel_id；channel_snapshot TEXT；original_transaction_no VARCHAR(256)；declared_order_total DECIMAL(18,2)（申报时订单总额）；declared_amount DECIMAL(18,2)（本次抵扣金额）；status VARCHAR(16)（pending/confirmed）；submitted_at | I(order_id,status,id)；逐笔追加，事务锁订单保证同时最多一笔 pending；原申报不覆盖，无软删除 |
 | `payment_receipt` | order_id；submission_id?；channel_id/channel_snapshot；verified_transaction_no；received_amount DECIMAL(18,2)（本次核实抵扣订单款，不含附加费）；currency=USD；verified_by_user_id/verified_at；internal_note? | U(submission_id)，I(order_id,verified_at,id)，I(verified_at,order_id)；每单多笔，申报至多一次确认；NULL submission_id 允许多笔直接登记；`channel_id=0` 保留给虚拟 `Online payment link` 渠道；平台商户分析按 verified_at 过滤区间收款 |
 
-`paidAmount` 是接口字段，由该订单 `SUM(payment_receipt.received_amount)` 得到，不在订单表另存一份可被编辑覆盖的金额。`sales_order.payment_status` 为唯一支付状态列，与申报/收款事实同事务变更；查询不根据金额倒推并修正状态。不建立第二个 `payStatus` 或单独待验证布尔列。
+`paidAmount` 是接口字段，由该订单 `SUM(payment_receipt.received_amount)` 得到，不在订单表另存一份可被编辑覆盖的金额；邀请奖励抵扣不会增加 `paidAmount`。`sales_order.payment_status` 为唯一支付状态列，与申报/收款事实同事务变更；全额奖励抵扣的 `paid` 由创建/编辑后的 `credit_amount>0` 且 `total_amount=0` 确定，查询不根据金额倒推并修正其他状态。不建立第二个 `payStatus` 或单独待验证布尔列。
 
 原始交易号与核验交易号分开：核验表单可在确认前填写/更正最终值并保留客户原值；确认后收款事实不可编辑，本版不增加已确认收款的撤销或更正流程。不同订单使用相同交易号允许保存，交易号不建立唯一约束。
 
-### 5.6 COA、文件与佣金表
+### 5.6 COA、文件、佣金与邀请奖励表
 
 | 表 | 业务字段 | 索引与约束 |
 | --- | --- | --- |
@@ -440,6 +460,10 @@ erDiagram
 | `commission_accrual` | `order_id`；`referrer_id/referred_customer_id`；双方姓名快照；`rate DECIMAL(5,2)`；`base_amount/commission_amount DECIMAL(18,2)`；`status VARCHAR(16)` | U(order_id)，I(referrer_id,status,id)，I(status,order_id)，I(referred_customer_id,order_id)；状态 estimated/payable/settled/void；仅推荐费率 > 0 创建，不设软删除 |
 | `commission_settlement_batch` | `batch_no VARCHAR(64)`；`order_count INT`；`total_base/total_commission`；`settled_by_user_id/settled_at`；`remark VARCHAR(1000)?` | U(batch_no)；I(merchant_id,settled_at,id)；单笔也生成一条批次 |
 | `commission_settlement` | `batch_id/accrual_id/order_id`；`order_no_snapshot`；`referrer_id/referred_customer_id`；双方姓名快照；`base_amount/rate/commission_amount`；结算人/时刻/备注经 batch_id 读取批次 | U(order_id)，U(accrual_id)，I(batch_id,id)，I(merchant_id,referrer_id,batch_id,id)，I(merchant_id,referred_customer_id,batch_id,id)；事实永久唯一、不可改 |
+| `referral_reward` | `merchant_id`；`referrer_id`；`referred_customer_id`；`reward_amount DECIMAL(18,2)`（注册时金额快照）；`status VARCHAR(16)`（issued/blocked/withdrawn）；`issued_at?`；`created_at` | U(referral_reward_referred)(merchant_id,referred_customer_id)，I(merchant_id,referrer_id,created_at,id)，I(merchant_id,status,created_at,id)；同一被邀请客户最多一条奖励记录；`blocked` 不增加余额但保留审计，`withdrawn` 表示原已发放奖励已由商家扣回，二者均保留历史，无软删除 |
+| `customer_credit_account` | `merchant_id/customer_id`；`available_balance/frozen_balance DECIMAL(18,2)`；`blocked_from_rewards TINYINT`；`created_at/updated_at` | PK(merchant_id,customer_id)，I(merchant_id,blocked_from_rewards,customer_id)；一客户在当前商户仅一个账户，余额非负，不可跨商户共享 |
+| `customer_credit_ledger` | `merchant_id`；`customer_id`；`order_id?`；`entry_type VARCHAR(16)`（issued/freeze/use/release/refreeze/clear/withdraw）；`amount`；`available_delta/frozen_delta`；`available_after/frozen_after`；`business_key VARCHAR(128)`；`note VARCHAR(500)?`；操作者类型/ID；`created_at` | U(business_key)，I(merchant_id,customer_id,created_at,id)，I(merchant_id,order_id,id)；只追加、无软删除；业务键阻止重复发放、冻结、使用、退回、重冻、清空和撤回 |
+| `order_credit_application` | `merchant_id/order_id/customer_id`；`amount DECIMAL(18,2)`；`status VARCHAR(16)`（frozen/used/refunded）；`attempt_no INT`（默认 1）；`created_at/updated_at`；`updated_by_user_id/type` | U(order_credit_order)(order_id)，I(merchant_id,customer_id,status,id)；一订单唯一抵扣申请，打回审核重新冻结时递增 `attempt_no` 生成唯一流水键 |
 
 数据库不存文件字节、Base64 或完整 URL；文件清单 `file_asset` 保存应用生成的 UUID、服务端文件名、用途、真实 MIME、大小和 SHA-256。COA、付款渠道、履约附件和完成快照全部保存 `file_uuid`，并在写入引用时校验清单记录和磁盘文件一致。磁盘文件名由 UUID 加已校验扩展名生成，仅白名单字符且不含目录。磁盘根目录只在 YAML 配置。
 
@@ -455,7 +479,7 @@ COA 替换先写新文件，再更新 current_file_uuid，不覆盖原文件；�
 
 账单编号为 `BILL-{orderNo}` / `COMM-{orderNo}`，同一订单允许同时存在一条应收账单和一条佣金应付账单。审核通过时写入按优惠后应付计价的应收账单；有锁定佣金时同时写入应付账单。订单编辑、取消、收款核验、订单完成和佣金结算在同一业务事务内更新账单金额、状态和已收/已付金额；账单通过 `order_id` 关联订单、收款、佣金计提和结算事实，不重复保存这些事实的 ID，也不在运行时用 `UNION ALL` 临时拼接账单。
 
-应收账单金额为订单 total（S+F-D），收款核验后写入 payment_receipt 和 `settled_amount`；取消后账单保留但状态为 `void`，不计待收。应付账单金额为当前未结佣金金额，审核通过时从 `estimated` 变为 `payable`，审核通过后商品和金额固定，资料编辑不更新账单金额。结算后写入 commission_settlement 和 `settled_amount`；结算前取消时对应账单变为 `void`，结算后的订单不能取消。两类账单的日期均为 order.created_at，实际核验/结算时间写入 settled_at。
+应收账单金额为订单最终现金应付 `T = S + F - D - C`，收款核验后写入 payment_receipt 和 `settled_amount`；邀请奖励抵扣不是收款，全额抵扣时应收金额为 `0.00` 且不产生 payment_receipt；取消后账单保留但状态为 `void`，不计待收。应付账单金额为当前未结佣金金额，计算基数为 `S - D`，不含运费和邀请奖励抵扣；审核通过时从 `estimated` 变为 `payable`，审核通过后商品和金额固定，资料编辑不更新账单金额。结算后写入 commission_settlement 和 `settled_amount`；结算前取消时对应账单变为 `void`，结算后的订单不能取消。两类账单的日期均为 order.created_at，实际核验/结算时间写入 settled_at。
 
 ### 5.8 MySQL 5.6 兼容约束与初始化入口
 
@@ -514,7 +538,7 @@ WHERE id = :orderId AND customer_id = :customerId
 
 | 表/字段 | 约定 |
 | --- | --- |
-| merchant | id、全局唯一 code(32)、name(100)、domain ASCII(253) 非空唯一、logo_url(512)、theme(32)、active、shipping_fee_v1～shipping_fee_v6 DECIMAL(18,2)（V1～V6 基础运费）、free_shipping_threshold_v1～free_shipping_threshold_v6 DECIMAL(18,2) NULL（免邮门槛，NULL 关闭）、customer_registration_enabled、customer_registration_default_tier CHAR(2)（V1～V6，默认 V1）、commission_enabled、crypto_payment_enabled、online_payment_link_enabled、收款配置、创建/修改时间与操作人；不提供删除；平台可配置商户并只读查询经营数据 |
+| merchant | id、全局唯一 code(32)、name(100)、domain ASCII(253) 非空唯一、logo_url(512)、theme(32)、active、shipping_fee_v1～shipping_fee_v6 DECIMAL(18,2)（V1～V6 基础运费）、free_shipping_threshold_v1～free_shipping_threshold_v6 DECIMAL(18,2) NULL（免邮门槛，NULL 关闭）、customer_registration_enabled、customer_registration_default_tier CHAR(2)（V1～V6，默认 V1）、commission_enabled、referral_reward_enabled（默认 0）、referral_reward_amount DECIMAL(18,2)（默认 10.00）、crypto_payment_enabled、online_payment_link_enabled、收款配置、创建/修改时间与操作人；不提供删除；平台可配置商户并只读查询经营数据 |
 | category、product | 必填 merchant_id；名称与 SKU 按商户约束；库存和商品资料属于单一商户；写商品时校验类目同商户 |
 | product_tier_price、product_quantity_price | 不重复保存 merchant_id；经 product_id 关联商品后校验 merchant_id，所有查询和写入均以当前商户限定 |
 | coa_certificate、product_coa_link | 必填 merchant_id；COA、商品和绑定关系必须属于同一商户；COA 变更锁所属 merchant 行并校验商品/证书 |
@@ -526,6 +550,7 @@ WHERE id = :orderId AND customer_id = :customerId
 | sales_order | 必填 merchant_id，下单从账号写入；订单号及唯一规则不变；时间/审核/支付/履约列表索引前置 merchant_id |
 | payment_channel | 必填 merchant_id；名称唯一索引为 (merchant_id,name)，排序/推荐限定本商户 |
 | billing_entry、commission_accrual、commission_settlement_batch、commission_settlement | 必填 merchant_id；订单产生的事实从订单归属写入，结算批次要求全部订单同商户 |
+| referral_reward、customer_credit_account、customer_credit_ledger、order_credit_application | 必填 merchant_id；注册发奖、奖励账户读写、订单抵扣、商家撤回与清空均按当前商户与客户 ID 双重限定；跨商户邀请码、客户、订单和奖励记录全部拒绝 |
 | seller_permission | 商户成员独立菜单授权；平台无 merchant_permission，也不为商户授予目录管理权限 |
 
 所有商户共享同一应用实例和数据库基础设施，业务目录通过 merchant_id 逻辑隔离；不为每个商户复制部署或数据库。商品、类目、COA 元数据、文件上传、价格、库存和库存流水都必须按归属范围收敛。买家可见 COA 内容可通过固定公开 URL 读取，其他商户私有文件保持隔离。跨商户结算在写批次前校验全部候选并整体拒绝。订单行、付款事实、包裹、事件和履约附件继续按订单归属隔离。
@@ -534,9 +559,9 @@ WHERE id = :orderId AND customer_id = :customerId
 
 ### 6.1 统一事务规则
 
-业务写服务使用数据库事务，默认 `READ COMMITTED`。所有需要串行判断的账号、订单、商品、购物车、地址、成员权限和计提先按固定顺序执行 `SELECT ... FOR UPDATE`，锁内重新读取状态、归属和金额，再完成写入。订单和商品编辑/库存调整响应带 `updatedAt`；这些命令提交 `expectedUpdatedAt` 时，服务端在行锁后比对并在过期时返回 409，避免旧表单覆盖新提交。创建订单先锁商户配置再锁买家；商户运费和停用操作也锁商户行。事务异常统一回滚并返回明确业务错误，不返回部分成功。
+业务写服务使用数据库事务，默认 `READ COMMITTED`。所有需要串行判断的账号、订单、商品、购物车、地址、成员权限、计提、邀请奖励账户和订单抵扣申请先按固定顺序执行 `SELECT ... FOR UPDATE`，锁内重新读取状态、归属和金额，再完成写入。订单和商品编辑/库存调整响应带 `updatedAt`；这些命令提交 `expectedUpdatedAt` 时，服务端在行锁后比对并在过期时返回 409，避免旧表单覆盖新提交。创建订单先锁商户配置再锁买家；商户运费和停用操作也锁商户行。事务异常统一回滚并返回明确业务错误，不返回部分成功。
 
-多对象操作按固定顺序锁定：相关账号（ID 升序）→ 订单（ID 升序）→ 类目（ID 升序）→ 商品（ID 升序）→ COA/绑定 → 渠道 → 订单子项/佣金/流水/账单。创建订单和购物车写入先锁客户 `user` 行，创建订单和购物车数量调整使用同一客户锁串行；订单创建按商品 ID 升序锁商品，避免多商品命令以相反顺序争锁。某操作不涉及的锁跳过；读到需补锁的新关联时，若会倒置顺序则回滚后重取，不能临时倒序加锁。COA 变更和完成快照依靠同一数据库事务及相关业务行锁保持一致，不使用额外协调表。
+多对象操作按固定顺序锁定：相关账号（ID 升序）→ 订单（ID 升序）→ 订单奖励抵扣申请 → 奖励账户 → 类目（ID 升序）→ 商品（ID 升序）→ COA/绑定 → 渠道 → 订单子项/佣金/流水/账单。创建订单和购物车写入先锁客户 `user` 行，创建订单和购物车数量调整使用同一客户锁串行；订单创建按商品 ID 升序锁商品，避免多商品命令以相反顺序争锁；选择使用奖励时在插入订单前锁奖励账户并计算抵扣额，插入订单后复用同一账户锁完成冻结。已有订单的审核、取消、打回审核按订单 → 抵扣申请 → 奖励账户顺序加锁。商家撤回奖励按 `referral_reward` 行 → `customer_credit_account` 行的顺序加锁，不得在持有奖励账户锁后再更新奖励记录。某操作不涉及的锁跳过；读到需补锁的新关联时，若会倒置顺序则回滚后重取，不能临时倒序加锁。COA 变更和完成快照依靠同一数据库事务及相关业务行锁保持一致，不使用额外协调表。
 
 该顺序是跨服务约束，代码评审应核对实际 SQL 顺序；死锁/锁超时仍可能发生。仅在能够重新读取并重新验证完整业务状态的调用方显式重试整个请求；不提供通用命令结果重放，客户端不得因结果未知而自动生成新报价或重复提交可能创建新事实的请求。业务冲突、库存不足、报价变化不自动重试。失败不提交部分商品、状态或资金事实。
 
@@ -546,7 +571,7 @@ WHERE id = :orderId AND customer_id = :customerId
 
 系统不保存通用请求键或首次响应。每条业务命令由事务、行锁、状态机和业务唯一约束保护；成功响应只在事务提交后返回。对已有订单执行编辑、取消、付款申报/核验和履约推进，以及编辑商品或调整库存时，前端提交读取到的 `updatedAt`，服务端在 `SELECT ... FOR UPDATE` 后比较当前行时间。订单时间不同返回 409 `ORDER_CHANGED`，商品时间不同返回 409 `PRODUCT_CHANGED`，相同则继续做当前状态检查并原子写入。付款申报和收款拒绝缺少版本的旧请求；其他既有动作保留原版本兼容规则。
 
-订单创建锁客户行，并将报价令牌 SHA-256 保存到 `sales_order.quote_token_hash`；唯一索引是最终防线，重复消费返回 409 `QUOTE_ALREADY_USED`。购物车写入也锁同一客户行，避免订单校验报价购物车和清理选中行期间被并发改动。订单状态变更、付款申报/收款依赖订单行锁、必填版本和申报确认唯一索引；线上链接申请也先锁本人商户范围内订单，再检查付款状态并追加最多一个 `payment_link_requested` 事件，重复申请返回已有标记。库存、佣金另依赖商品/计提行锁及业务唯一索引；`order_event.operation_id` 和 `stock_movement.operation_id` 仅为单次操作审计关联 UUID。
+订单创建锁客户行，并将报价令牌 SHA-256 保存到 `sales_order.quote_token_hash`；唯一索引是最终防线，重复消费返回 409 `QUOTE_ALREADY_USED`。购物车写入也锁同一客户行，避免订单校验报价购物车和清理选中行期间被并发改动。订单状态变更、付款申报/收款依赖订单行锁、必填版本和申报确认唯一索引；线上链接申请也先锁本人商户范围内订单，再检查付款状态并追加最多一个 `payment_link_requested` 事件，重复申请返回已有标记。库存、佣金另依赖商品/计提行锁及业务唯一索引；邀请奖励依赖 `uk_referral_reward_referred`、`uk_order_credit_order` 和 `customer_credit_ledger.uk_credit_ledger_business` 防重，奖励账户行锁保证余额不超扣、不双退；`order_event.operation_id` 和 `stock_movement.operation_id` 仅为单次操作审计关联 UUID。
 
 `src/lib/api.ts` 在发起请求的按钮上设置 `aria-disabled`、`aria-busy` 和待处理样式，并在捕获阶段拦截该按钮的重复点击；请求及响应解析结束后恢复状态，同一按钮有重叠请求时等待最后一个完成。该体验保护覆盖调用统一 API helper 的客户侧、商家侧命令和导出。它不能替代服务端并发约束。没有通用结果查询接口；若网络断开导致写入结果未知，客户端刷新资源/列表读取最新状态。使用同一一次性 quoteToken 再次下单会得到 `QUOTE_ALREADY_USED`，但文件上传、导出等不具备业务唯一键的请求在超时后可能产生另一份文件/下载，系统不承诺响应重放或严格 exactly-once。
 
@@ -559,14 +584,15 @@ WHERE id = :orderId AND customer_id = :customerId
 创建事务顺序：
 
 1. 锁定下单客户 `user` 行，重新验证启用状态；读取当前客户等级、推荐人及费率。校验报价签名、归属、过期时间、商品集合/数量和地址归属；不是只比对前端 total。
-3. 读取已锁定商户行中的等级基础运费和免邮门槛，按签名报价中的商品小计重新计算实际运费；报价实际运费与当前计算不一致时返回 409 `QUOTE_CHANGED`，等待客户重新确认。仅配置变化但实际运费仍相同的报价可以继续提交。
-4. 校验报价 SHA-256 尚未出现在 `sales_order.quote_token_hash`；同一报价已创建过订单则返回 409 `QUOTE_ALREADY_USED`。按 productId 升序锁定所选商品，检查新购商品有效、上架、正品、类目启用、数量及库存。校验当前价格/等级与报价一致，发现变化返回 409 `QUOTE_CHANGED` 及新报价，等待客户重新确认。此失败不落订单、不清车。
-5. 验证并复制完整地址、成交商品资料、实际运费及推荐关系快照。免邮门槛按优惠前商品小计判断；订单审核调整商品或优惠不重新计算运费。推荐人存在与关系变更遵循客户行锁；只锁定一层，不递归计算。
+2. 读取商户等级基础运费和免邮门槛，按签名报价中的商品小计重新计算实际运费；报价实际运费与当前计算不一致时返回 409 `QUOTE_CHANGED`，等待客户重新确认。仅配置变化但实际运费仍相同的报价可以继续提交。
+3. 校验报价 SHA-256 尚未出现在 `sales_order.quote_token_hash`；同一报价已创建过订单则返回 409 `QUOTE_ALREADY_USED`。按 productId 升序锁定所选商品，检查新购商品有效、上架、正品、类目启用、数量及库存。校验当前价格/等级与报价一致，发现变化返回 409 `QUOTE_CHANGED` 及新报价，等待客户重新确认。此失败不落订单、不清车。
+4. 验证并复制完整地址、成交商品资料、实际运费及推荐关系快照。免邮门槛按优惠前商品小计判断；订单审核调整商品或优惠不重新计算运费。推荐人存在与关系变更遵循客户行锁；只锁定一层，不递归计算。
+5. 若请求 `useReferralReward=true`，锁定当前商户和客户对应的 `customer_credit_account` 并重新读取可用余额；账户不存在、余额为 0 或余额不足时返回 409 并中止创建，不静默改为不使用。抵扣额 `C = min(可用余额, S + F)`；未选择使用或余额为 0 时 `C=0`。`C` 为 0 且 `S+F-C=0` 时仍按普通订单进入 `unpaid`；`C>0` 且现金应付为 0 时初始 `payment_status=paid`，但 `audit_status` 保持 `pending`。
 6. 使用同一个事务时刻 `createdAt=Instant.now()`，按 UTC 取年月日并写订单 created_at。订单号为 `YYYYMMDD + 5 位随机数字`，例如 `2026100901235`，无 YT 前缀。uk_order_no 唯一索引仲裁并发碰撞；服务端从随机起点按与 100,000 互质的随机步长尝试候选，最多覆盖该 UTC 日期的全部 100,000 个后缀，耗尽返回 ORDER_NUMBER_EXHAUSTED。号码全平台永久唯一，取消不释放，业务日期不取浏览器时区或列表数量。
-7. 创建 pending/unpaid、audit_status=pending 订单和有效商品行；按 productId 聚合扣减库存并写一条对应流水。所有商品一起成功或回滚。此步骤不创建应收、佣金计提或账单。
-8. 创建 submitted 事件；订单推荐人与费率只保存为下单快照，尚不生成佣金计提。
+7. 创建 `audit_status=pending` 订单和有效商品行；按 productId 聚合扣减库存并写一条对应流水。`C>0` 时在同一事务把额度从可用余额转入冻结余额，插入唯一 `order_credit_application(status=frozen, attempt_no=1)` 和 `freeze` 流水。所有商品与奖励写入一起成功或回滚。此步骤不创建应收、佣金计提或账单。
+8. 创建 submitted 事件；订单奖励抵扣、推荐人与费率只保存为下单快照，尚不生成佣金计提或转已使用奖励。
 9. 消费本次报价中的购物车行和数量：客户行锁保证并发购物车写入已串行，仍重新读取并核对商品和目标数量；同一已选行被并发改动时整次创建返回 `CART_CHANGED`，不静默覆盖。未在本次报价中的新商品行不删除。已消费行物理删除。
-10. 在 `sales_order` 插入报价 SHA-256 并提交；唯一索引在交叉事务并发时负责仲裁，返回其中一条订单，另一条响应 409 `QUOTE_ALREADY_USED`。订单号、库存、购物车与提交事件一起提交；下单不要求有支付渠道。创建成功后客户进入原有付款步骤，可立即申报或稍后从订单历史申报，不受审核状态限制。财务记录等待订单审核通过后创建。
+10. 在 `sales_order` 插入报价 SHA-256 并提交；唯一索引在交叉事务并发时负责仲裁，返回其中一条订单，另一条响应 409 `QUOTE_ALREADY_USED`。订单号、库存、奖励冻结、购物车与提交事件一起提交；下单不要求有支付渠道。创建成功后现金应付大于 0 的订单进入付款步骤，可立即申报或稍后从订单历史申报，不受审核状态限制；全额奖励抵扣订单进入待审核提示。财务记录等待订单审核通过后创建。
 
 订单号与订单同事务：事务回滚不会保留订单号；订单提交后即使取消，唯一索引仍保留该号码。
 
@@ -574,11 +600,11 @@ WHERE id = :orderId AND customer_id = :customerId
 
 审核接口在独立事务中按 ID 锁定 `audit_status=pending` 的订单并检查 `expectedUpdatedAt`。审核结果限定 `approved` / `rejected`，备注最多 1,000 字。条件更新将审核结果、`audited_by_user_id`、`audited_at`、备注和更新时间原子保存；并发或重复决定返回冲突。
 
-审核商品编辑使用独立 `PATCH /admin/order-audits/{id}`，只要求 `order_audit` 权限，并锁定待审订单；请求为完整有效商品集合 `items[{productId,quantity,unitPrice?}]`、`reason?`（最多 256 字）、`discountAmount?`（省略保留已有优惠）、必填 `expectedUpdatedAt`。缺失的原商品行软删除，已移除商品重新添加创建新的快照行；数量按精确整数校验，避免 JSON 小数被截断。先构建并校验完整候选集合，再原子提交库存差额、行、订单金额和 `audit_updated` 内部事件（保存商品集合和金额前后快照，修改原因不向客户返回）。既有行保留名称/SKU/类型快照及未调整的成交价，人工改价记录原因和 manual 价格来源。新行读取当前客户等级价/默认价与成本快照，须商品上架且类目启用；赠品固定 0。候选搜索与保存重新验证均支持正品与赠品，商品搜索按名称/SKU、固定每页 10 条；前端点击“新增商品”时才加载独立选择弹窗，选择后确认添加到订单草稿，取消不修改草稿，保存订单时统一提交。选择弹窗打开时底层编辑弹窗设置 inert 和 aria-hidden，关闭后焦点回到新增按钮。无需额外 `products` 权限，不返回成本或商品维护接口。付款已申报仍允许审核编辑正品、数量、价格和优惠，原申报金额与渠道快照不改写；有实际确认收款时才锁定金额。至少保留一行商品，运费与推荐关系快照不变。审核编辑不创建财务记录、不改审核或支付状态；审核决定与客户编辑/取消/付款均由同一订单锁及版本检查防止过期覆盖。
+审核商品编辑使用独立 `PATCH /admin/order-audits/{id}`，只要求 `order_audit` 权限，并锁定待审订单；请求为完整有效商品集合 `items[{productId,quantity,unitPrice?}]`、`reason?`（最多 256 字）、`discountAmount?`（省略保留已有优惠）、必填 `expectedUpdatedAt`。缺失的原商品行软删除，已移除商品重新添加创建新的快照行；数量按精确整数校验，避免 JSON 小数被截断。先构建并校验完整候选集合，再原子提交库存差额、行、订单金额和 `audit_updated` 内部事件（保存商品集合和金额前后快照，修改原因不向客户返回）。既有行保留名称/SKU/类型快照及未调整的成交价，人工改价记录原因和 manual 价格来源。新行读取当前客户等级价/默认价与成本快照，须商品上架且类目启用；赠品固定 0。候选搜索与保存重新验证均支持正品与赠品，商品搜索按名称/SKU、固定每页 10 条；前端点击“新增商品”时才加载独立选择弹窗，选择后确认添加到订单草稿，取消不修改草稿，保存订单时统一提交。选择弹窗打开时底层编辑弹窗设置 inert 和 aria-hidden，关闭后焦点回到新增按钮。无需额外 `products` 权限，不返回成本或商品维护接口。付款已申报仍允许审核编辑正品、数量、价格和优惠，原申报金额与渠道快照不改写；有实际确认收款时才锁定金额。若存在待核验付款申报，编辑或审核优惠后的现金应付不得为 0，否则返回 409 `PAYMENT_SUBMISSION_PENDING`，避免留下无法核验的申报。至少保留一行商品，运费与推荐关系快照不变。审核编辑不创建财务记录、不改审核或支付状态；审核决定与客户编辑/取消/付款均由同一订单锁及版本检查防止过期覆盖。
 
-通过时在同一事务读取审核后的订单快照并创建唯一应收账单；若快照有推荐人且费率大于 0，再创建佣金计提及对应应付账单。账单和佣金均按订单业务唯一键使用 `ON DUPLICATE KEY UPDATE`，使打回后的重新通过复用原事实并更新金额，不产生重复应收或佣金。拒绝时同一事务将 `order_status` 改为 `cancelled`、按当前有效商品行逐项恢复库存、作废应收和可作废佣金并追加取消事件。审核不改写独立的 `payment_status` 或付款申报。两种决定均追加 `audit_approved` / `audit_rejected` 事件。
+通过时在同一事务读取审核后的订单快照并创建唯一应收账单；若快照有推荐人且费率大于 0，再创建佣金计提及对应应付账单。账单和佣金均按订单业务唯一键使用 `ON DUPLICATE KEY UPDATE`，使打回后的重新通过复用原事实并更新金额，不产生重复应收或佣金。若订单存在奖励抵扣申请，审核通过时同一事务将 `order_credit_application` 从 `frozen` 改为 `used`，从奖励账户冻结余额中扣减并追加 `use` 流水；`sales_order.credit_amount` 保持不变，佣金基数仍为 `S - D`，不因奖励抵扣减少。拒绝时同一事务将 `order_status` 改为 `cancelled`、按当前有效商品行逐项恢复库存、作废应收和可作废佣金，将奖励申请从 `frozen` 改为 `refunded`、把原冻结金额退回可用余额并追加 `release` 流水，同时追加取消事件。审核不改写独立的 `payment_status` 或付款申报；奖励全额抵扣订单的 `payment_status=paid` 只表示无现金应付，不使订单自动审核通过。`creditAuditPending` 不落库，由服务端按 `credit_amount > 0 && total_amount = 0 && order_status = pending && audit_status = pending` 计算。两种决定均追加 `audit_approved` / `audit_rejected` 事件。
 
-已审核通过且 `order_status=pending` 的订单可通过 `POST /admin/orders/{id}/return-to-audit` 打回审核，要求 `orders` 菜单权限和 `expectedUpdatedAt`。服务端锁单后拒绝已创建包裹或已结佣订单；条件更新将 `audit_status` 恢复为 `pending`，清除本轮审核人、审核时间和备注，把未结佣金及佣金应付账单恢复为 `estimated`，并追加 `audit_returned` 事件。应收账单保留，重新审核通过时按最新订单金额更新；重新拒绝时统一作废。普通后台订单、订单统计、佣金、账单及其导出查询均限定 `audit_status=approved`，因此打回期间相关财务事实暂不进入审核通过后的业务视图。客户本人订单历史及付款汇总按原订单和付款规则工作，不返回审核信息。客户审核前取消时改为内部 `withdrawn`，保留既有客户取消库存回补规则并退出审核队列。
+已审核通过且 `order_status=pending` 的订单可通过 `POST /admin/orders/{id}/return-to-audit` 打回审核，要求 `orders` 菜单权限和 `expectedUpdatedAt`。服务端锁单后拒绝已创建包裹或已结佣订单；条件更新将 `audit_status` 恢复为 `pending`，清除本轮审核人、审核时间和备注，把未结佣金及佣金应付账单恢复为 `estimated`，并追加 `audit_returned` 事件。若订单存在已使用的奖励抵扣，同一事务将申请从 `used` 恢复为 `frozen`、`attempt_no` 加 1，把原抵扣金额重新计入冻结余额并追加 `refreeze` 流水（不从可用余额重复扣减）；重新审核通过时再写新的 `use` 流水，重新拒绝或合法取消时退回可用余额并写 `release`。应收账单保留，重新审核通过时按最新订单金额更新；重新拒绝时统一作废。普通后台订单、订单统计、佣金、账单及其导出查询均限定 `audit_status=approved`，因此打回期间相关财务事实暂不进入审核通过后的业务视图。客户本人订单历史及付款汇总按原订单和付款规则工作，不返回审核信息。客户审核前取消时改为内部 `withdrawn`，保留既有客户取消库存回补规则并退出审核队列。
 
 ### 6.5 编辑、取消与库存
 
@@ -588,17 +614,17 @@ WHERE id = :orderId AND customer_id = :customerId
 
 审核通过后不论付款状态，逐项比较所有原商品行的身份、数量、单价及人工定价标记；任一变化均拒绝，即使总额相同，零价赠品同样冻结。原有 S/F/T 和渠道快照保留。首次确认任何包裹之后包括地址/备注也不可编辑，不能仅按订单 pending 状态放行。
 
-对每个商品计算 `delta=newQty-oldQty`：delta>0 扣库存，delta<0 回补，delta=0 不写无意义流水。新行 oldQty=0，移除行 newQty=0；软删除旧行并记录前后快照。待审核时重算 S、T，审核通过时生成佣金计提；F 与佣金率/推荐人保持原快照。订单、行、库存、流水、事件和计提同事务提交。
+对每个商品计算 `delta=newQty-oldQty`：delta>0 扣库存，delta<0 回补，delta=0 不写无意义流水。新行 oldQty=0，移除行 newQty=0；软删除旧行并记录前后快照。待审核时按 `T = S + F - D - C` 重算现金应付，审核通过时生成佣金计提；`F`、`C`、佣金率与推荐人保持原快照。`C` 为下单冻结金额快照，任何编辑不得更改；若 `S + F - D < C`，整次编辑返回 `CREDIT_EXCEEDS_ORDER_TOTAL` 且不写库存、商品或金额。无奖励抵扣（`C=0`）且存在正数优惠时，重算后现金应付仍须大于 0；存在待核验付款申报时，不允许将现金应付改为 0，否则返回 `PAYMENT_SUBMISSION_PENDING`。现金应付在 0 与正数之间变化时，同一订单更新语句同步切换 `paid`/`unpaid`，审核状态不因金额变化而改变。订单、行、库存、流水、事件和计提同事务提交。
 
-取消仅本人 pending/unpaid：锁订单并比较 `expectedUpdatedAt`，按当前有效行数量逐商品回补，order_status 改 cancelled，存在计提时改 void（0% 无计提则跳过），写事件。不得按最初数量回补，不改变付款状态，不删除订单。并发重复取消由订单行锁和状态检查使后续请求返回冲突，不再回补。商品已软删除也能回补其库存，但不会自动恢复上架。
+邀请奖励全额抵扣且 `creditAuditPending=true` 的待审核订单在审核前按待审核规则允许编辑或取消；审核通过后该订单仍为 `paid` 且不再满足 `creditAuditPending`，不能由客户取消。取消仅限本人 `pending` 且满足 `unpaid`（或上述全额抵扣待审核例外）、尚未确认任何包裹、佣金未结算的订单：锁订单并比较 `expectedUpdatedAt`，按当前有效行数量逐商品回补，`order_status` 改 `cancelled`，存在计提时改 `void`（0% 无计提则跳过），写事件；存在奖励抵扣申请时，同一事务按当前状态把冻结金额退回可用余额（已审核但未付清订单合法取消时，已使用奖励同样退回），申请改为 `refunded` 并追加 `release` 流水。不得按最初数量回补，不改写既有付款事实，不删除订单。并发重复取消由订单行锁和状态检查使后续请求返回冲突，不再回补或再次退回奖励。商品已软删除也能回补其库存，但不会自动恢复上架。
 
 库存示例：10 → 创建 3 后 7 → 编辑为 5 后 5 → 取消回补 5 后 10 → 重复取消仍 10。打包/发货/收货/完成和付款没有库存流水。
 
 ### 6.6 付款申报与收款确认
 
-付款申报事务：校验本人并锁订单 → 必填 expectedUpdatedAt 且与当前版本一致 → 非取消、unpaid/partially_paid、无 pending 申报 → 比较 expectedTotalAmount → 校验 declaredAmount 大于 0、两位小数且不超余额 → 当前有效渠道复制快照 → 追加 submission → 同事务更新订单/应收状态 pending_verification 与事件。客户申报不要求审核通过，也不增加实收。未审核申报后仍可编辑商品和优惠，declared_order_total 与 declared_amount 保留原值。
+付款申报事务：校验本人并锁订单 → 必填 expectedUpdatedAt 且与当前版本一致 → 非取消、unpaid/partially_paid、无 pending 申报 → 比较 expectedTotalAmount → 校验 declaredAmount 大于 0、两位小数且不超当前剩余现金应付 → 当前有效渠道复制快照 → 追加 submission → 同事务更新订单/应收状态 pending_verification 与事件。客户申报不要求审核通过，也不增加实收。未审核申报后仍可编辑商品和优惠，declared_order_total 与 declared_amount 保留原值。邀请奖励全额抵扣订单的 `payment_status=paid` 且没有现金付款入口，不能提交 0 元付款申报；现金应付为 0 的订单也不允许登记 0 元 `payment_receipt`。
 
-收款事务：orders 权限、审核通过订单行锁、必填版本及总额快照校验 → 当前未付清且未取消 → 汇总实收并校验 receivedAmount 不超余额 → 有 pending 申报时 submissionId 必须准确关联，本笔禁止换渠道且使用 submission.channel_snapshot，不重新读取修改后的渠道；直接登记需当前有效渠道 → 核实金额与 declaredAmount 不一致时内部原因必填且最多 1,000 字 → 追加 receipt → 关联申报条件更新 confirmed → 累计达到总额则 paid，否则 partially_paid → 同事务更新应收累计 settled_amount、状态和操作事件。
+收款事务：orders 权限、审核通过订单行锁、必填版本及总额快照校验 → 当前未付清且未取消 → 汇总现金实收并校验 receivedAmount 大于 0、最多两位小数且不超剩余现金应付 → 有 pending 申报时 submissionId 必须准确关联，本笔禁止换渠道且使用 submission.channel_snapshot，不重新读取修改后的渠道；直接登记需当前有效渠道 → 核实金额与 declaredAmount 不一致时内部原因必填且最多 1,000 字 → 追加 receipt → 关联申报条件更新 confirmed → 累计达到现金应付则 paid，否则 partially_paid → 同事务更新应收累计 settled_amount、状态和操作事件。累计实收只汇总 `payment_receipt.received_amount`，邀请奖励抵扣不计入实收，也不生成现金收款事实；全额奖励抵扣订单的现金应收账单金额可为 `0.00`，但没有 `payment_receipt`，不能登记收款。
 
 商家登记收款弹窗按金额、渠道、交易号和内部备注／差异原因分别维护字段校验提示，失焦或提交后展示；金额沿用精确分值解析，核实金额与申报金额不同时校验差异原因必填。校验失败为对应控件设置 aria-invalid、关联 aria-describedby，并用红色边框及控件下方红色文字提示；修改正确后清除，提交失败聚焦首个错误字段。明确的服务端字段错误码映射到对应控件，其余业务或网络错误保留弹窗级提示。服务端仍负责最终金额、权限及并发校验。
 
@@ -655,6 +681,18 @@ COA 转移在同一事务内锁定并重新读取当前绑定及相关商品/证
 
 推荐渠道不单独保存配置，始终取启用渠道按 sort_no/id 排序后的第一条；渠道停用、删除或排序变化后，下一次读取自动使用新的第一条。没有启用渠道时新付款不可提交，历史付款仍可查。
 
+客户批量软删除要求操作者具备 `customers` 菜单权限，单次提交 1～100 个正整数客户 ID，并在同一事务内按当前 `merchant_id` 更新 `deleted=0` 的目标行；重复 ID 先去重，不重复计数。任一 ID 不存在、已删除或属于其他商户时，实际更新行数不等于去重后的 ID 数，事务返回 404 并整体回滚，不能部分删除。成功后设置 `deleted=id`、`active=0`、`auth_version=auth_version+1`，写入操作者和更新时间，使旧 JWT 立即失效且后续登录失败；客户邮箱与用户码继续占用，历史订单、付款、佣金、账单、奖励记录和流水不改写、不物理删除。
+
+### 6.10 邀请注册奖励、清空与撤回
+
+注册发放事务锁定当前商户并重新校验启用状态、注册开关、邮箱唯一性和验证码；商户佣金开关或邀请奖励开关任一开启时，`inviteCode` 为选填，填写时统一转大写并按 `merchant_id + code` 查找同商户启用客户。两个开关均关闭时非空邀请码返回 403 `COMMISSION_FEATURE_DISABLED`；格式错误、停用客户、不存在或跨商户邀请码返回 400 `INVALID_INVITATION_CODE`，不创建账号且不消费有效验证码。有效邀请码写入 `referrer_id`，新客户佣金率固定保存为 `0.00%`，不改变默认价格等级；未填写时不建立推荐关系。邀请奖励开启时，在同一客户注册事务内对邀请人账户执行 `ensureAccount` → `SELECT ... FOR UPDATE`；邀请人未处于 `blocked_from_rewards` 时，写入唯一的 `referral_reward(status=issued, reward_amount=注册时配置快照)`、增加可用余额并追加 `issued` 流水，业务键使用 `reward:issue:{merchantId}:{referredCustomerId}` 防止重复。邀请人已被禁止获奖时仍写入 `referral_reward(status=blocked, issued_at=NULL)` 作为审计记录，但余额和流水不变。`uk_referral_reward_referred(merchant_id, referred_customer_id)` 与客户邮箱唯一索引共同保证重复注册或并发请求不会产生两个账号或两条奖励。奖励金额与比例佣金相互独立，发放固定奖励不生成或调整佣金计提。
+
+下单抵扣事务在客户行锁之后锁定 `customer_credit_account`。请求 `useReferralReward=true` 时，账户不存在、可用余额为 0 或余额不足均返回 409 `REFERRAL_REWARD_UNAVAILABLE` 并终止创建，不静默改为不使用；抵扣额 `C = min(可用余额, S + F)`。订单插入后复用同一账户锁，将 `C` 从可用余额转入冻结余额，写入唯一 `order_credit_application(status=frozen, attempt_no=1)` 和 `freeze` 流水。审核通过时申请 `frozen -> used`，扣减冻结余额并写 `use` 流水；审核拒绝或合法取消时 `frozen`/`used -> refunded`，将金额退回可用余额并写 `release` 流水；已审核订单打回审核时 `used -> frozen`、`attempt_no` 加 1 并写 `refreeze` 流水。汇总中的 `totalUsed` 按订单去重，统计曾审核通过（存在 `use` 流水）且当前为 `used` 或打回后 `frozen` 的抵扣申请金额；打回审核期间不清零，再次通过不重复累计，最终 `refunded` 后不再计入。所有转账均以账户行锁串行执行，流水以业务键和订单唯一索引防重，余额始终非负；订单、库存、冻结/使用/退回和流水在同一事务提交或回滚。奖励规则关闭只停止后续注册发放，不冻结、不清空或重置既有可用/冻结余额，历史记录和抵扣能力保留；重新开启也不追溯补发。清空奖励不影响已有订单或已生成的历史流水；若已被清空的邀请人后续成功邀请客户，仍写入 `blocked` 奖励记录但不增加余额。
+
+商家清空奖励事务要求当前操作者具有 `customers` 菜单权限，且目标客户属于当前商户；原因缺失或 trim 后长度不在 1～500 字符时返回 400 `INVALID_REFERRAL_REWARD_REASON`。事务确保账户存在并锁定 `customer_credit_account`，冻结余额大于 0 时返回 409 `REFERRAL_REWARD_BALANCE_FROZEN`，不得清空可用余额或影响待审核订单；校验通过后将可用余额置 0、`blocked_from_rewards=1`，写入 `entry_type=clear` 的余额流水并记录原因，不取消已有订单、不回退已使用奖励、不删除邀请记录或流水。平台不提供直接修改余额、补发或删除奖励的接口。所有奖励汇总、记录、流水、账户更新、抵扣申请、撤回和清空操作均以 `merchant_id + customer_id` 或 `merchant_id + order_id` 限定，不能跨商户读取、使用、发放、撤回或清空。
+
+商家撤回奖励事务要求当前操作者具有 `credits` 菜单权限，并按当前商户范围锁定 `referral_reward` 行；跨商户或不存在记录统一返回 404。只有 `status=issued` 的记录可撤回，已阻止、已撤回或其他状态返回 409 `REFERRAL_REWARD_NOT_WITHDRAWABLE`。校验通过后锁定同一商户、邀请人的 `customer_credit_account` 行；账户不存在或可用余额小于该奖励金额时返回 409 `REFERRAL_REWARD_BALANCE_INSUFFICIENT`，不得改变奖励状态或余额。成功时仅从可用余额扣减奖励金额，冻结余额和 `blocked_from_rewards` 保持不变；用条件更新将奖励状态从 `issued` 改为 `withdrawn`，更新失败返回 409 `REFERRAL_REWARD_CHANGED` 并回滚。同事务追加 `entry_type=withdraw` 流水，金额为奖励金额快照，`available_delta` 为其负数、`frozen_delta=0`，记录变动后余额、操作者及唯一业务键 `reward:withdraw:{merchantId}:{rewardId}`。奖励行锁、状态条件、账户行锁与唯一业务键共同阻止并发或重复撤回产生第二次扣减；撤回不取消订单、不退回已使用抵扣、不清空其他奖励余额。
+
 ## 7. REST API 契约
 
 ### 7.1 通用协议
@@ -696,11 +734,11 @@ allowedActions 由服务端计算，仅用于交互提示，不能替代命令�
 
 | HTTP | 错误码例 | 行为 |
 | --- | --- | --- |
-| 400 | VALIDATION_ERROR、INVALID_DATE_RANGE、INVALID_EMAIL、INVALID_CUSTOMER_NAME、INVALID_CUSTOMER_TYPE、INVALID_PRICE_TIER、INVALID_PASSWORD、PASSWORD_CONFIRMATION_MISMATCH、INVALID_REFERRER、INVALID_COMMISSION_RATE | 定位字段；不落数据。客户管理创建/更新按字段返回稳定错误码，由前端在对应字段下显示具体原因 |
+| 400 | VALIDATION_ERROR、INVALID_DATE_RANGE、INVALID_EMAIL、INVALID_CUSTOMER_NAME、INVALID_CUSTOMER_TYPE、INVALID_PRICE_TIER、INVALID_PASSWORD、PASSWORD_CONFIRMATION_MISMATCH、INVALID_REFERRER、INVALID_COMMISSION_RATE、INVALID_INVITATION_CODE、INVALID_REFERRAL_REWARD_AMOUNT、INVALID_REFERRAL_REWARD_REASON、INVALID_ORDER_CREDIT、CREDIT_EXCEEDS_ORDER_TOTAL | 定位字段；不落数据。客户管理、注册邀请码和平台奖励金额按稳定错误码返回，由前端在对应字段下显示具体原因 |
 | 401 | AUTH_REQUIRED、TOKEN_EXPIRED、TOKEN_REVOKED | 清认证状态、重新登录 |
-| 403 | MENU_FORBIDDEN | 当前菜单无权限；不重试 |
+| 403 | MENU_FORBIDDEN、COMMISSION_FEATURE_DISABLED | 当前菜单无权限；佣金与邀请奖励均关闭时拒绝携带邀请码的注册请求；不重试 |
 | 404 | RESOURCE_NOT_FOUND | 不存在或客户不可访问；不泄露归属 |
-| 409 | STATE_CONFLICT、ORDER_CHANGED、QUOTE_ALREADY_USED、STOCK_INSUFFICIENT、QUOTE_CHANGED、CART_CHANGED、ALREADY_SETTLED、CUSTOMER_EMAIL_EXISTS、REFERRER_INACTIVE、PAYMENT_METHOD_NOT_AVAILABLE | 刷新并重新确认；客户邮箱和推荐人冲突映射到客户表单对应字段；仅对已授权对象返回冲突详情 |
+| 409 | STATE_CONFLICT、ORDER_CHANGED、QUOTE_ALREADY_USED、STOCK_INSUFFICIENT、QUOTE_CHANGED、CART_CHANGED、ALREADY_SETTLED、CUSTOMER_EMAIL_EXISTS、REFERRER_INACTIVE、PAYMENT_METHOD_NOT_AVAILABLE、PAYMENT_SUBMISSION_PENDING、REFERRAL_REWARD_UNAVAILABLE、REFERRAL_REWARD_BALANCE_FROZEN、REFERRAL_REWARD_ACCOUNT_CHANGED、ORDER_CREDIT_CHANGED | 刷新并重新确认；客户邮箱和推荐人冲突映射到客户表单对应字段；奖励余额变化、冻结余额阻止清空、奖励账户或订单抵扣申请并发变化时保留输入并重新读取；仅对已授权对象返回冲突详情 |
 | 422 | EXPORT_LIMIT_EXCEEDED | 导出超过 10000 行；保留用户输入 |
 | 413 / 415 | FILE_TOO_LARGE / UNSUPPORTED_FILE_TYPE | 文件拒绝，原资料不变 |
 | 429 | TOO_MANY_REQUESTS | 显示稍后重试及 Retry-After |
@@ -714,10 +752,10 @@ allowedActions 由服务端计算，仅用于交互提示，不能替代命令�
 
 | 方法与路径 | 入参 / 返回要点 | 需求 |
 | --- | --- | --- |
-| `GET /customer/storefront` | 品牌信息及 `registrationEnabled`；不返回 SMTP 配置 | MERCHANT / C-01 |
+| `GET /customer/storefront` | 品牌信息、`registrationEnabled`、`commissionEnabled`、`referralRewardEnabled`、`referralRewardAmount`、`whatsappNumber`、`telegramUrl`；不返回 SMTP 配置 | MERCHANT / C-01 / C-14 |
 | `POST /customer/auth/login` | email/password → accessToken、expiresAt、客户基本资料；不回密码 | C-01 |
 | `POST /customer/auth/registration-code` | email；按请求 Host 商户发送一次性 6 位邮件码；无账号枚举 | C-01 |
-| `POST /customer/auth/register` | email/name/password（6～32 字符）/confirmation/verificationCode/inviteCode（佣金开启时选填）；事务锁定 Host 商户并读取 `customer_registration_default_tier` 创建 `regular` 买家；填写邀请码时须为 3～8 位且属于同商户启用客户，写入 `referrer_id` 且默认佣金率为 7.00%，留空时不建立推荐关系；邀请码不影响价格等级；记录邮箱验证时间 | C-01 |
+| `POST /customer/auth/register` | email/name/password（6～32 字符）/confirmation/verificationCode/inviteCode（佣金或邀请奖励任一开启时选填）；事务锁定 Host 商户并读取 `customer_registration_default_tier` 创建 `regular` 买家；填写邀请码时须为 3～8 位且属于同商户启用客户，写入 `referrer_id`、默认佣金率为 0.00%；仅邀请奖励开启且填写有效码时，同一事务按注册时配置金额给邀请人发放奖励；留空不建立推荐关系；两个开关均关闭时隐藏并拒绝非空邀请码；邀请码不影响价格等级；记录邮箱验证时间 | C-01 / C-14 |
 | `POST /admin/auth/login` | account/password → 后台 token、身份、菜单 | S-01 |
 | `POST /{customer\|admin}/auth/logout` | 当前 Bearer；锁账号行并提升认证版本 | C-01 / S-01 |
 | `GET /{customer\|admin}/me` | 当前有效身份与基础信息；客户响应不含客户类型和定价等级 | AUTH |
@@ -733,8 +771,8 @@ allowedActions 由服务端计算，仅用于交互提示，不能替代命令�
 | `PUT/DELETE /customer/addresses/{id}` | 完整地址/软删除；锁客户及地址行后校验归属 | C-11 |
 | `PUT /customer/addresses/{id}/default` | 锁客户及地址集合后原子切换默认 | C-11 |
 | `POST /customer/order-quotes` | cartItems 的 ID/数量、addressId → quoteToken、S/F/T、免邮状态/门槛/差额、价格/配置业务快照 | C-05 |
-| `POST /customer/orders` | quoteToken、buyerNote；客户行锁，报价摘要唯一消费，订单/库存/购物车事务原子提交 | C-05 |
-| `GET /customer/orders` | 本人订单，多条件交集，分页；包含由订单事件派生的 `paymentLinkRequested`；不返回内部审核字段 | C-07 |
+| `POST /customer/orders` | quoteToken、buyerNote、可选 `useReferralReward`；客户行锁，报价摘要唯一消费，`useReferralReward=true` 时锁定奖励账户并计算 `C=min(可用余额,S+F)`，订单/库存/奖励冻结/购物车事务原子提交；余额不足返回 409 且不创建订单；全额抵扣时返回 `paymentStatus=paid` 与 `creditAuditPending=true` | C-05 / C-14 |
+| `GET /customer/orders` | 本人订单，多条件交集，分页；包含由订单事件派生的 `paymentLinkRequested`、奖励抵扣字段 `creditAmount`/`preCreditTotal`/`creditAuditPending`；不返回内部审核字段 | C-07 / C-14 |
 | `GET /customer/orders/summary` | 本人全部订单汇总，包含 `payableOrders` 与 `payableTotal`，按非取消且未支付状态汇总；`scope=allAuthorized` | C-07 |
 | `GET /customer/orders/{id}` | 本人快照（含 `buyerNote`、`paymentLinkRequested`）、真实状态、客户可见事件（不含内部审核事件）、附件 UUID 列表及私有附件 `signedFileUrls` 映射；已完成订单项返回完成时保存的 COA 快照和固定 `publicUrl`；履约附件继续逐文件检查客户访问范围并签名 | C-07 |
 | `PATCH /customer/orders/{id}` | 正品行数量、addressId、buyerNote、expectedUpdatedAt；锁订单后检查更新时间与状态 | C-08 |
@@ -744,6 +782,9 @@ allowedActions 由服务端计算，仅用于交互提示，不能替代命令�
 | `PUT /customer/orders/{id}/payment-submission` | channelId、transactionNo、declaredAmount、expectedTotalAmount、必填 expectedUpdatedAt；锁订单校验非取消、未付清且无 pending 申报；逐笔追加申报，兼容旧 PUT 路径但缺金额拒绝 | C-06 |
 | `POST /customer/orders/{id}/payment-submissions` | 加密货币逐笔申报，要求商户启用加密货币；金额和版本必填，保留原申报 | C-06 |
 | `GET /customer/orders/{id}/payments?page=`、`GET /admin/orders/{id}/payments?page=` | 逐笔付款历史，10 条分页；客户归属和后台菜单校验；客户不返回内部原因和核验人 | C-07/S-04 |
+| `GET /customer/referral-rewards/summary` | 本人当前商户奖励汇总：`customerId/name/email/userCode/inviteCode`、可用余额、冻结余额、`blockedFromRewards`、累计获得、累计使用、邀请人数及当前商户奖励开关和金额；不返回其他商户余额 | C-14 |
+| `GET /customer/referral-rewards?page=` | 本人作为邀请人的登记奖励记录，固定 10 条分页；包含被邀请客户姓名/用户码/邮箱、奖励金额快照、`issued`/`blocked`/`withdrawn` 状态、发放与创建时间；不返回被邀请客户最近访问 IP 和最近访问时间 | C-14 |
+| `GET /customer/credit-ledger?page=` | 本人奖励流水，固定 10 条分页；包含订单号、类型（issued/freeze/use/release/refreeze/clear/withdraw）、发生金额、可用/冻结余额变动及前后余额、备注与时间 | C-14 |
 | `GET /customer/referrals/summary` | 当前人数；非取消且佣金率大于 0 的佣金订单总数和佣金金额；按 payable/settled 汇总待收取/已收取订单数及金额。保留 pendingVerificationOrderCount、estimatedCommissionAmount 兼容字段，历史迁移后为 0；不使用订单 payment_status 代替佣金状态 | C-13 |
 | `GET /customer/referrals` | 当前费率大于 0 的直接推荐客户及本人历史有效佣金涉及客户，返回 currentRelation、逐人待结基数/佣金及费率快照统计，新增 settledCommissionAmount；按 commission_settlement 中本推荐人及该用户的快照汇总已结佣金，无记录为 0，不含其他推荐人或未结算金额；仅返回客户码、姓名和启用状态等推荐页所需资料，不返回客户类型或定价等级 | C-13 |
 | `GET /customer/referrals/{customerId}/commissions` | 本推荐人范围内非取消且费率大于 0 的逐单基数、费率、佣金；不能返回该客户全部订单 | C-13 |
@@ -753,7 +794,7 @@ allowedActions 由服务端计算，仅用于交互提示，不能替代命令�
 
 买家 My Referrals 列顺序为 User、Commission collected、Pending commission；User 单元格仅渲染 name，不显示 userCode 或历史关系辅助文字，接口字段保留兼容；移除 Commission rate、Operation、Pending commission order amount 及其查看历史弹窗。费率、待结基数和逐单佣金查询接口保持兼容，已结金额由服务端汇总，前端只格式化金额。汇总使用结算记录锁定的 referrer_id、referred_customer_id，当前关系或费率变更不重算历史金额；不增加数据表或字段。
 
-订单列表/详情共用金额字段：`subtotal` 为商品原价小计，`shippingFee` 为下单运费快照，新增 `discountAmount` 为优惠额、`grossTotal` 为 S+F；既有 `total` 表示最终应付 S+F-D。新旧订单默认优惠为 0，报价/购物车仍使用 S+F。客户和商家付款确认的 expectedTotalAmount 使用最终应付；渠道附加费率以最终应付为基数，仅用于转账提示。客户付款弹窗打开前重新读取订单详情，提交遇到版本或金额冲突时重新加载当前金额。客户 DTO 公开优惠金额，内部审核信息不公开。后台详情 allowedActions 中 `audit_discount` 仅在待审核、待处理且无确认收款时返回；订单导出新增“优惠额”列，其他金额统计使用最终应付。
+订单列表/详情共用金额字段：`subtotal` 为商品原价小计 `S`，`shippingFee` 为下单运费快照 `F`，`discountAmount` 为优惠额 `D`，`creditAmount` 为下单时邀请奖励抵扣快照 `C`，`grossTotal` 为 `S+F`，`preCreditTotal` 为 `S+F-D`，既有 `total` 表示最终现金应付 `T=S+F-D-C`。`creditAuditPending` 仅在 `C>0 && T=0 && orderStatus=pending && auditStatus=pending` 时为 true。新旧订单默认优惠和奖励抵扣均为 0，报价/购物车仍使用 `S+F`。客户和商家付款确认的 `expectedTotalAmount` 使用最终现金应付；渠道附加费率以最终现金应付为基数，仅用于转账提示。客户付款弹窗打开前重新读取订单详情，提交遇到版本或金额冲突时重新加载当前金额。客户 DTO 公开优惠金额和邀请奖励抵扣金额，内部审核信息不公开。后台详情 `allowedActions` 中 `audit_discount` 仅在待审核、待处理且无确认收款时返回；订单导出包含“优惠额”和末尾“邀请奖励抵扣”列，其他金额统计使用最终现金应付。
 
 ### 7.3 商家 API
 
@@ -762,13 +803,13 @@ allowedActions 由服务端计算，仅用于交互提示，不能替代命令�
 | `GET /order-audits?result=&q=&page=`、`GET /order-audits/{id}` | 按审核结果（pending/rejected/approved）与订单号、客户姓名/邮箱、运单号、商品名称/SKU 搜索分页；列表返回 createdAt，前端在订单号后按本端时区显示下单时间；详情显示付款申报交易号；要求 `order_audit` | order_audit / S-02A |
 | `GET /order-audits/{id}/products?q=&page=` | 待审核订单可添加商品，客户当前等级价、库存，固定 10 条分页；付款申报不限制正品和金额编辑；要求 `order_audit` | order_audit / S-02A |
 | `PATCH /order-audits/{id}` | 商品及优惠编辑：完整 items、reason?、必填 expectedUpdatedAt、discountAmount?（十进制字符串，省略沿用已有优惠）；待审核且无确认收款时允许变更优惠，付款申报不限制；锁订单、金额校验、库存差额、软删除行及前后事件原子提交，不提前创建财务记录 | order_audit / S-02A |
-| `POST /order-audits/{id}/decision` | result=approved/rejected、remark?、expectedUpdatedAt；默认沿用已保存优惠；已有申报不影响沿用原金额审核；兼容可选 discountAmount，变更要求版本且仅审核通过动作、待审核且无确认收款时允许；锁订单、记录审核人/时间/备注；通过按最终应付创建应收/按优惠后商品小计创建佣金，拒绝原子取消订单并恢复库存 | order_audit / S-02A |
+| `POST /order-audits/{id}/decision` | result=approved/rejected、remark?、expectedUpdatedAt；默认沿用已保存优惠；已有申报不影响沿用原金额审核；兼容可选 discountAmount，变更要求版本且仅审核通过动作、待审核且无确认收款时允许；锁订单、记录审核人/时间/备注；通过按最终应付创建应收、按优惠后商品小计创建佣金并将奖励申请 `frozen -> used`，拒绝原子取消订单、恢复库存并将奖励申请 `frozen -> refunded` 退回可用余额 | order_audit / S-02A |
 | `GET /orders`、`GET /orders/summary`、`GET /orders/{id}` | 仅查询审核通过订单；列表/全量统计/详情；收货人与下单客户分字段。详情事件保留附件 UUID 列表并增加 `signedFileUrls` 映射；URL 仅在对应订单/客户/佣金/账单详情完成菜单和资源归属校验后签发 | orders / S-02 |
 | `GET /orders/{id}/payment-channels` | 加密货币启用时返回本商户当前启用渠道；线上链接启用或该订单曾申请链接时追加虚拟 id=0 项 | orders / S-04 |
 | `GET /dashboard` | 当前实现为 `/orders/summary` 的后台别名，返回工作台汇总 | orders / 当前前端兼容 |
 | `PATCH /orders/{id}` | 商品行、结构化地址、备注、改价原因、expectedUpdatedAt；锁订单后按版本及金额锁定规则校验 | orders / S-03 |
-| `POST /orders/{id}/confirm-payment` | expectedTotalAmount、receivedAmount、submissionId?、transactionNo、channelId?、internalNote?、必填 expectedUpdatedAt；有申报时沿用原渠道快照；无申报时加密货币渠道要求方式启用，channelId=0 表示站外线上支付链接（要求当前启用或订单已有申请），保存固定渠道快照 | orders / S-04 |
-| `POST /orders/{id}/return-to-audit` | 已审核通过且待处理、尚未创建包裹、佣金未结算的订单打回审核；必填 expectedUpdatedAt；清空本轮审核结论并追加 audit_returned 事件，重新通过时复用并更新应收/佣金事实 | orders / S-02A |
+| `POST /orders/{id}/confirm-payment` | expectedTotalAmount、receivedAmount、submissionId?、transactionNo、channelId?、internalNote?、必填 expectedUpdatedAt；`receivedAmount` 必须大于 0 且不超剩余现金应付，全额奖励抵扣的 0 元订单不得登记收款；有申报时沿用原渠道快照；无申报时加密货币渠道要求方式启用，channelId=0 表示站外线上支付链接（要求当前启用或订单已有申请），保存固定渠道快照 | orders / S-04 |
+| `POST /orders/{id}/return-to-audit` | 已审核通过且待处理、尚未创建包裹、佣金未结算的订单打回审核；必填 expectedUpdatedAt；清空本轮审核结论并追加 audit_returned 事件，已使用奖励重新冻结且 `attempt_no` 加 1，重新通过时复用并更新应收/佣金事实 | orders / S-02A |
 | `POST /orders/{id}/parcels` | parcels[{parcelUuid,items[{orderItemId,quantity}],files[{fileUuid,uploadToken}],publicNote?}]、必填 expectedUpdatedAt；直接确认打包，单次 1～100 包 | orders / S-05 |
 | `POST /orders/{id}/parcels/ship` | parcels[{parcelId,trackingNo,carrier?,labelFiles?,publicNote?}]、必填 expectedUpdatedAt；运单号非空、面单可省略或为空，1～100 包，全成功或全失败 | orders / S-05 |
 | `POST /orders/{id}/parcels/receive` | parcelIds[]、confirmed=true、publicNote?、必填 expectedUpdatedAt；1～100 包，全成功或全失败 | orders / S-05 |
@@ -779,12 +820,20 @@ allowedActions 由服务端计算，仅用于交互提示，不能替代命令�
 | `GET /commission-settlements/{id}` | 结算行详情：批次、订单、推荐人与被推荐客户、基数、费率、金额、结算时间、操作人和备注 | commissions / S-07 |
 | `GET /commissions/{accrualId}/settlement` | 从佣金列表的 accrualId 定位对应不可变结算行；用于已结算佣金详情 | commissions / S-07 |
 | `GET /bills`、`GET /bills/summary` | 列表按 type/status/q/from/to 分页；q 仅匹配账单号、订单号、客户名和邮箱；结果含邮箱及关联订单的 orderStatus/fulfillmentSummary；取消订单不进入列表；下单账单状态按 sales_order.payment_status 筛选，结佣账单按 billing_entry.status 筛选。summary 返回订单账单数、有效应收、待收、实收和待结/已结佣金汇总，不包含账单总数；日期按 order_created_at | bills / S-08 |
-| `GET/POST /customers`、`GET/PUT /customers/{id}` | 建号/客户资料；创建密码须为 6～32 字符；列表支持 q、customerType、unpaid、sortBy（createdAt/lastLogin）、sortDirection（asc/desc）和 page（每页 10 条），提供推荐人姓名（无推荐人返回 null）、推荐人当前佣金率（佣金开启时返回，关闭时省略）、注册时间、最近访问时间、最近访问当日已同步请求次数、推荐数、订单数和待支付订单数；未访问客户的时间排序位于有效时间之后；列表不返回总金额和待支付金额，金额汇总仅在客户详情返回；推荐人姓名查询限定同一 merchant_id；本商户内规范化 email 唯一、推荐人与费率校验；更新可提交可选 `userCode`，trim 后转大写、仅允许 `[0-9A-Z]{3,8}` 且全局唯一，省略则保持原推荐码；创建自动生成三位码，数据库冲突时重新生成 | customers / S-09 |
+| `GET/POST /customers`、`GET/PUT /customers/{id}` | 建号/客户资料；创建密码须为 6～32 字符；列表支持 q、customerType、unpaid、sortBy（createdAt/lastLogin/creditBalance）、sortDirection（asc/desc）和 page（每页 10 条），提供推荐人姓名（无推荐人返回 null）、推荐人当前佣金率（佣金开启时返回，关闭时省略）、注册时间、最近访问时间、最近访问当日已同步请求次数、`lastVisitIp`、抵扣金余额 `creditBalance`、推荐数、订单数和待支付订单数；`creditBalance` 读取 `customer_credit_account.available_balance`，无账户返回 0，并支持升降排序；未访问客户的时间排序位于有效时间之后；列表不返回总金额和待支付金额，金额汇总仅在客户详情返回；推荐人姓名查询限定同一 merchant_id；本商户内规范化 email 唯一、推荐人与费率校验；更新可提交可选 `userCode`，trim 后转大写、仅允许 `[0-9A-Z]{3,8}` 且全局唯一，省略则保持原推荐码；创建自动生成三位码，数据库冲突时重新生成 | customers / S-09 |
+| `DELETE /customers` | body `{ids:[...]}`；要求 `customers` 菜单；1～100 个正整数 ID，所有 ID 必须属于当前商户且有效；事务整批软删除，任一不存在或跨商户返回 404 并回滚，成功返回 200 | customers / S-09 |
 | `PATCH /customers/{id}/status` | active、reason；锁客户行后更新，停用使旧 JWT 失效 | customers / S-09 |
 | `PUT /customers/{id}/password` | 新密码（6～32 字符）及确认、reason；线下交付，不回传摘要 | customers / S-09 |
 | `GET /customers/{id}/orders`、`GET /customers/{id}/orders/{orderId}` | 列表支持 status、paymentStatus、q、from、to、page 分页（每页 10 条）并返回订单商品；详情校验订单确属该客户 | customers / S-09 |
 | `GET /customers/{id}/orders/summary` | 接收与列表相同的筛选条件，返回整组匹配数据的订单数、待支付订单数、有效总金额和待支付金额；`paymentStatus=payable` 合并 unpaid、pending_verification 与 partially_paid 并排除取消单 | customers / S-09 |
 | `GET /customers/{id}/referrals` | 直接推荐客户分页；返回用户码、姓名、邮箱、客户类型、佣金率、最近登录时间和注册时间，不返回其他客户数据 | customers / S-09 |
+| `GET /customers/{id}/referral-rewards` | 当前商户指定客户的奖励汇总：可用/冻结余额、累计获得/使用、邀请人数、`blockedFromRewards`、邀请码及当前奖励配置；要求 `customers` 菜单并校验客户商户归属 | customers / S-09 / C-14 |
+| `GET /customers/{id}/referral-rewards/records?page=` | 该客户的邀请奖励记录，固定 10 条分页；包含被邀请客户、`referredLastVisitIp`、`referredLastVisitAt`、奖励金额快照、`issued`/`blocked`/`withdrawn` 状态和时间；要求 `customers` 菜单 | customers / S-09 / C-14 |
+| `GET /customers/{id}/credit-ledger?page=` | 该客户的奖励流水，固定 10 条分页；包含关联订单、类型、发生金额、余额变动前后值、备注和时间；要求 `customers` 菜单 | customers / S-09 / C-14 |
+| `POST /customers/{id}/referral-rewards/clear` | body `{reason}`；要求 `customers` 菜单，原因 trim 后 1～500 字符；锁奖励账户，存在冻结余额返回 409 `REFERRAL_REWARD_BALANCE_FROZEN`；成功后可用余额归零、`blocked_from_rewards=true`、写 `clear` 流水并返回最新汇总；不取消已有订单 | customers / S-09 / C-14 |
+| `GET /credits/records` | 当前商户全部客户抵扣金获取记录，固定 10 条分页；支持 `status`（issued/blocked/withdrawn）、`q`（邀请人/被邀请客户姓名、用户码、邮箱）、`from`/`to` 和 `page`；返回邀请人与被邀请客户信息、`referredLastVisitIp`、`referredLastVisitAt`、奖励金额快照、状态和时间；要求 `credits` 菜单并限定当前商户 | credits / S-16 |
+| `POST /credits/records/{rewardId}/withdraw` | 撤回当前商户一条 `issued` 奖励；要求 `credits` 菜单；锁奖励与客户账户，校验可用余额不少于奖励金额；成功后扣减可用余额、状态改为 `withdrawn`、追加 `withdraw` 流水并返回更新后的获取记录；无权限 403，跨商户或不存在 404，非 `issued`、余额不足或并发变化返回 409 | credits / S-16 |
+| `GET /credits/ledger` | 当前商户全部客户抵扣金使用流水，固定 10 条分页；支持 `entryType`（issued/freeze/use/release/refreeze/clear/withdraw）、`q`（客户姓名/用户码/邮箱、订单号、备注）、`from`/`to` 和 `page`；返回客户信息、订单号、发生金额、可用/冻结变动与变动后余额、备注和时间；要求 `credits` 菜单并限定当前商户 | credits / S-16 |
 | `GET /products` | q、categoryId、productType、active、sortBy（stock/price）、sortDirection（asc/desc）、page；每页 10 条，按关键字、类目、正品/赠品和上/下架状态筛选；排序列由服务端白名单选择 | products / S-10 |
 | `POST /products`、`GET/PUT/DELETE /products/{id}` | 商品、等级价、COA 绑定；商品响应仅以 `coas[]` 返回完整关联，不重复返回首份 `coa`/Lot 日期别名；PUT 提交 expectedUpdatedAt，商品资料与库存差额在同一事务提交；删除须先下架 | products / S-10 |
 | `PATCH /products/{id}/status` | 锁商品行后更新上/下架状态 | products / S-10 |
@@ -838,9 +887,9 @@ COA 文件使用固定公开 URL，不经过签名接口；公开路径只允许
 | POST /api/v1/platform/auth/login | 独立平台账号密码登录，失败限流，返回平台 JWT |
 | GET /api/v1/platform/me | 验证平台身份，返回 member，不返回商户或商家菜单 |
 | POST /api/v1/platform/auth/logout | 提升账号 authVersion，使既有平台令牌失效 |
-| GET /api/v1/platform/merchants?page=1 | 平台查看商户，每页 10 条；返回 administrator、V1～V6 shippingFees/freeShippingThresholds、注册开关及 registrationDefaultTier、佣金/付款方式开关、whatsappNumber、telegramUrl、SMTP 非密钥字段及 SMTP 密码是否已保存 |
-| POST /api/v1/platform/merchants | 原商户字段及可选 freeShippingThresholds（缺省为六档关闭），可选 registrationEnabled/registrationDefaultTier/commissionEnabled/cryptoEnabled/onlinePaymentLinkEnabled/whatsappNumber/telegramUrl/mailSettings，连同首管理员事务创建；whatsappNumber 可留空，设置时须为带 + 的国际号码；telegramUrl 可留空，设置时须为 t.me 或 telegram.me 的 HTTPS 链接；注册默认关闭，registrationDefaultTier 默认 V1，佣金和加密货币默认开启，线上支付链接默认关闭 |
-| PUT /api/v1/platform/merchants/{id} | 原商户字段，必填 expectedUpdatedAt；freeShippingThresholds 可省略（沿用现值），各档可传 null 关闭，非空必须为正 USD 且最多两位小数；可选 registrationEnabled/registrationDefaultTier/commissionEnabled/cryptoEnabled/onlinePaymentLinkEnabled/whatsappNumber/telegramUrl/mailSettings/password/confirmation；whatsappNumber 或 telegramUrl 传空串可清除配置，省略则保留；telegramUrl 须为 t.me 或 telegram.me 的 HTTPS 链接；registrationDefaultTier 只接受 V1～V6；关闭佣金前检查未结计提和待审核可计佣订单，校验通过才更新；付款方式开关也在此配置；管理员密码两项均留空不改，设置时校验并使旧登录失效；smtpPassword 留空保留旧值，事务更新 |
+| GET /api/v1/platform/merchants?page=1 | 平台查看商户，每页 10 条；返回 administrator、V1～V6 shippingFees/freeShippingThresholds、注册开关及 registrationDefaultTier、佣金/邀请奖励/付款方式开关及 referralRewardAmount、whatsappNumber、telegramUrl、SMTP 非密钥字段及 SMTP 密码是否已保存 |
+| POST /api/v1/platform/merchants | 原商户字段及可选 freeShippingThresholds（缺省为六档关闭），可选 registrationEnabled/registrationDefaultTier/commissionEnabled/referralRewardEnabled/referralRewardAmount/cryptoEnabled/onlinePaymentLinkEnabled/whatsappNumber/telegramUrl/mailSettings，连同首管理员事务创建；whatsappNumber 可留空，设置时须为带 + 的国际号码；telegramUrl 可留空，设置时须为 t.me 或 telegram.me 的 HTTPS 链接；注册默认关闭，registrationDefaultTier 默认 V1，佣金和加密货币默认开启，线上支付链接默认关闭；新商户邀请奖励默认关闭、默认金额 10.00；referralRewardAmount 为非负 USD 且最多两位小数，开启时必须大于 0.00；创建和更新均记录平台审计 |
+| PUT /api/v1/platform/merchants/{id} | 原商户字段，必填 expectedUpdatedAt；freeShippingThresholds 可省略（沿用现值），各档可传 null 关闭，非空必须为正 USD 且最多两位小数；可选 registrationEnabled/registrationDefaultTier/commissionEnabled/referralRewardEnabled/referralRewardAmount/cryptoEnabled/onlinePaymentLinkEnabled/whatsappNumber/telegramUrl/mailSettings/password/confirmation；referralRewardEnabled 或 referralRewardAmount 省略沿用现值，referralRewardAmount 非负且最多两位小数，开启时必须大于 0.00；关闭奖励只停止后续注册发放，不冻结或清空既有余额、历史记录和进行中订单；whatsappNumber 或 telegramUrl 传空串可清除配置，省略则保留；telegramUrl 须为 t.me 或 telegram.me 的 HTTPS 链接；registrationDefaultTier 只接受 V1～V6；关闭佣金前检查未结计提和待审核可计佣订单，校验通过才更新；付款方式开关也在此配置；管理员密码两项均留空不改，设置时校验并使旧登录失效；smtpPassword 留空保留旧值，事务更新 |
 | POST /api/v1/platform/merchants/{id}/email-settings/test | 使用已保存配置发送测试邮件；仅平台身份可调用 |
 | GET /api/v1/platform/overview | 返回全商户和买家数量、未取消订单金额、累计已收金额、待处理状态计数和最近 7 天订单趋势 |
 | GET /api/v1/platform/orders?page=1 | 跨商户订单查询；可按 merchantId、q、订单/审核/付款状态和 UTC 时间筛选；列表遮蔽买家姓名与邮箱 |
@@ -853,11 +902,11 @@ COA 文件使用固定公开 URL，不经过签名接口；公开路径只允许
 | GET /api/v1/platform/merchant-performance?page=1 | 按 UTC 时间区间汇总商户订单金额、实际核实收款（按 `payment_receipt.verified_at`）、待履约、买家和新增买家；默认最近 30 天 |
 | GET /api/v1/platform/audit?page=1 | 分页查看平台数据访问和商户配置变更审计 |
 | POST /api/v1/platform/exports/{orders\|buyers\|merchants} | 同步生成当前筛选集合 CSV，最多 10000 行；买家姓名/邮箱遮蔽并防 CSV 公式注入 |
-| GET /api/v1/customer/storefront | 免登录，返回 name/logoUrl/theme/registrationEnabled/commissionEnabled/whatsappNumber/telegramUrl；未配置时 whatsappNumber 与 telegramUrl 均为 null；Cache-Control: no-store，不返回 SMTP 设置 |
+| GET /api/v1/customer/storefront | 免登录，返回 name/logoUrl/theme/registrationEnabled/commissionEnabled/referralRewardEnabled/referralRewardAmount/whatsappNumber/telegramUrl；未配置时 whatsappNumber 与 telegramUrl 均为 null；Cache-Control: no-store，不返回 SMTP 设置 |
 
-卖家登录页在商户域名可解析时复用公开 storefront 品牌；后台登录成功后从 `/admin/me` 的 merchant 对象读取最新 name/logoUrl，显示在卖家导航并更新页面标题和 favicon。共享后台域名在验证账号前无法确定所属商户，保持平台默认品牌；认证成功后切换为该商户品牌，不通过未认证账号查询接口枚举商户。
+卖家登录页在商户域名可解析时复用公开 storefront 品牌；后台登录成功后从 `/admin/me` 的 merchant 对象读取最新 name/logoUrl/referralRewardEnabled/referralRewardAmount，显示在卖家导航并更新页面标题和 favicon。共享后台域名在验证账号前无法确定所属商户，保持平台默认品牌；认证成功后切换为该商户品牌，不通过未认证账号查询接口枚举商户。
 
-删除旧 /admin/merchants 与 merchant-settings API，不保留兼容入口。商户响应附带 domain/logoUrl/theme/registrationEnabled/commissionEnabled/shippingFees/freeShippingThresholds/whatsappNumber/telegramUrl/mailSettings；SMTP 密码始终不回传。客户资料、推荐信息、佣金与结算 API、佣金账单数据和佣金导出均由服务端按商户开关隐藏或拒绝，不能仅依赖前端导航隐藏；关闭期间不允许修改推荐关系或费率，原设置保留并在重开后恢复。平台页面 `/platform/` 使用独立 localStorage 键 dailyactivity.platform.token；商家和买家认证键保持各自独立。买家入口在挂载 App 前读取品牌、注册和佣金开关，失败展示错误和重试；样式以受控 data-storefront-theme 选择 CSS，不改变共享业务组件和服务端规则。商户与订单新增字段均直接维护在完整初始化 SQL 中；既有数据库的单次升级脚本需人工执行，不由应用自动运行。
+删除旧 /admin/merchants 与 merchant-settings API，不保留兼容入口。商户响应附带 domain/logoUrl/theme/registrationEnabled/commissionEnabled/referralRewardEnabled/referralRewardAmount/shippingFees/freeShippingThresholds/whatsappNumber/telegramUrl/mailSettings；SMTP 密码始终不回传。客户资料、推荐信息、佣金与结算 API、佣金账单数据和佣金导出均由服务端按商户开关隐藏或拒绝，不能仅依赖前端导航隐藏；关闭期间不允许修改推荐关系或费率，原设置保留并在重开后恢复。邀请奖励开关只控制后续注册是否发放新奖励，关闭或重新开启都不冻结、清空、重算或补发历史余额和记录，客户仍可在当前商户订单使用已有奖励。平台页面 `/platform/` 使用独立 localStorage 键 dailyactivity.platform.token；商家和买家认证键保持各自独立。买家入口在挂载 App 前读取品牌、注册、佣金和邀请奖励开关，失败展示错误和重试；样式以受控 data-storefront-theme 选择 CSS，不改变共享业务组件和服务端规则。商户与订单新增字段均直接维护在完整初始化 SQL 中；既有数据库的单次升级脚本需人工执行，不由应用自动运行。
 
 
 ## 8. 查询、统计、时间与 CSV
@@ -869,10 +918,10 @@ COA 文件使用固定公开 URL，不经过签名接口；公开路径只允许
 | 名称 | 服务端口径 |
 | --- | --- |
 | 总订单数 | 当前授权范围所有订单，含取消 |
-| 有效订单总额 | 非 cancelled 的 total_amount 合计 |
-| 待支付（含待验证、部分支付） | 非 cancelled 且 payment_status IN ('unpaid','pending_verification','partially_paid')；每单一次、金额取剩余待收 |
-| 已支付 | paid 为付清订单；实收金额汇总所有 receipt.received_amount，包含部分支付 |
-| 待收金额 | 非取消订单总额减有效实收；未付、待验证与部分支付合并；已完成未付仍包括 |
+| 有效订单总额 | 非 cancelled 的 total_amount 合计，即最终现金应付 `S + F - D - C`；邀请奖励抵扣不计入实收或收入 |
+| 待支付（含待验证、部分支付） | 非 cancelled 且 payment_status IN ('unpaid','pending_verification','partially_paid')；每单一次、金额取剩余待收；全额奖励抵扣且现金应付为 0 的订单为 paid，不计入此集合 |
+| 已支付 | paid 为付清订单，包含邀请奖励全额抵扣且现金应付为 0 的订单；实收金额汇总所有 receipt.received_amount，包含部分支付，不含邀请奖励抵扣 |
+| 待收金额 | 非取消订单最终现金应付减有效现金实收；未付、待验证与部分支付合并；已完成未付仍包括；全额抵扣订单待收为 0 |
 | 待发货 | pending + packed，包含部分发货且不含 cancelled |
 | 部分发货筛选（status=partial） | pending/packed 且存在 shipped/received 有效包裹 |
 | 已发货筛选 | shipped + received + completed |
@@ -882,7 +931,7 @@ COA 文件使用固定公开 URL，不经过签名接口；公开路径只允许
 | 已结佣金 | 不可变 commission_settlement 金额之和 |
 | 推荐人数 | 当前直接推荐关系计数；不等于历史佣金涉及客户数 |
 
-客户端和后台复用 `OrderSummaryQuery`、`CommissionSummaryQuery` 和统一状态映射，不能在 Vue 中用未分页全量拉取后各算一套。后台关联客户订单页明确 `scope=currentFilter`，其余顶部 summary 明确 `scope=allAuthorized`。客户订单列表使用 `GET /admin/customers/{customerId}/orders/summary` 接收与列表相同的日期、付款、发货和搜索条件，返回 `orderCount`、`pendingPaymentOrders`、`totalAmount`、`pendingPaymentAmount`，供分页栏与当前筛选共用；统计由 SQL 聚合整组匹配订单，不按当前页计算。`paymentStatus=payable` 表示非取消的 unpaid、pending_verification 与 partially_paid 付款集合；总订单数包含取消单，总金额只计非取消单。日期/状态筛选变化不影响注明“全部数据”的统计卡。
+客户端和后台复用 `OrderSummaryQuery`、`CommissionSummaryQuery` 和统一状态映射，不能在 Vue 中用未分页全量拉取后各算一套。后台关联客户订单页明确 `scope=currentFilter`，其余顶部 summary 明确 `scope=allAuthorized`。客户订单列表使用 `GET /admin/customers/{customerId}/orders/summary` 接收与列表相同的日期、付款、发货和搜索条件，返回 `orderCount`、`pendingPaymentOrders`、`totalAmount`、`pendingPaymentAmount`，供分页栏与当前筛选共用；统计由 SQL 聚合整组匹配订单，不按当前页计算。`paymentStatus=payable` 表示非取消的 unpaid、pending_verification 与 partially_paid 付款集合；总订单数包含取消单，总金额只计非取消单且取最终现金应付 `S + F - D - C`。平台总览和商户经营汇总的订单金额同样取未取消订单的最终现金应付，累计实收只取 `payment_receipt.received_amount`，不把邀请奖励抵扣计入收款。日期/状态筛选变化不影响注明“全部数据”的统计卡。
 
 应收、应付分开汇总，不将两方向金额之和标为收入或利润；没有真实成本时不提供虚构利润。核验只改变应收分支，结佣只改变应付分支。
 
@@ -910,11 +959,11 @@ COA 文件使用固定公开 URL，不经过签名接口；公开路径只允许
 
 | 导出 | 字段 |
 | --- | --- |
-| 订单 | 订单号、下单时间（带时区说明）、下单客户、邮箱、商品总价、运费、优惠额、订单总额（最终应付）、支付状态、订单状态、运单号、买家备注、累计已收、剩余待收；每个订单一行 |
+| 订单 | 订单号、下单时间（带时区说明）、下单客户、邮箱、商品总价、运费、优惠额、订单总额（最终现金应付）、支付状态、订单状态、运单号、买家备注、累计已收、剩余待收、包裹数、邀请奖励抵扣；按此顺序输出，每个订单一行 |
 | 佣金 | 订单号、结佣客户、下单客户、佣金基数（优惠后商品小计快照）、锁定佣金率、佣金额、订单状态、佣金状态、下单时间（注明时区） |
 | 账单 | 账单号、类型、方向、订单日期（注明时区）、订单号、客户、邮箱、账单金额、已收/已付金额、账单状态、订单状态、剩余待收/待付；按账单类型分别展示收款状态或结佣状态 |
 
-订单导出每个订单一行，商品总价使用订单小计快照；不输出后台内部备注（本版导出入口均为授权后台）。文件名分别为 `order-details-YYYY-MM-DD.csv`、`commission-details-YYYY-MM-DD.csv`、`billing-details-YYYY-MM-DD.csv`。导出不脱敏，但仍校验菜单和当前筛选范围。
+订单导出每个订单一行，固定列顺序为“订单号、下单时间、下单客户、邮箱、商品总价、运费、优惠额、订单总额、支付状态、订单状态、运单号、买家备注、累计已收、剩余待收、包裹数、邀请奖励抵扣”；商品总价使用订单小计快照，订单总额使用最终现金应付 `S + F - D - C`，累计已收只含已确认现金收款，不把邀请奖励抵扣计入实收。不输出后台内部备注（本版导出入口均为授权后台）。文件名分别为 `order-details-YYYY-MM-DD.csv`、`commission-details-YYYY-MM-DD.csv`、`billing-details-YYYY-MM-DD.csv`。导出不脱敏，但仍校验菜单和当前筛选范围。
 
 商品价格 CSV 使用同一 UTF-8 BOM、CRLF、全字段引号和公式注入防护规范，文件名 `product-prices-YYYY-MM-DD.csv`。列为 `formatVersion,productId,sku,productName,priceRevision,priceType,tier,minQuantity,currentPrice,newPrice,action`。每行代表一个价格点：`BASE` 为商品基础价，`FIXED` 为 V1～V6 固定等级价，`QUANTITY` 为某等级内的数量档；数量档只写 `minQuantity`，结束数量由排序后的下一档减一推导，最后一档无上限。导出包含基础价、V1～V6 全部固定价行和当前有效数量档；未配置固定价为空的 `currentPrice`。`currentPrice` 只供对照，导入只读取 `newPrice` 和 `action`；`newPrice` 留空不修改，填写正数新增或更新，`action=DELETE` 删除已有价格点。缺失行不删除价格点，避免 Excel 筛选或误删造成静默数据丢失；删除必须显式标记。`priceRevision` 必须来自导出快照；同一商品所有行必须一致。
 
@@ -951,25 +1000,29 @@ Nginx 不映射上传目录、不提供通用 `/files/` 静态 location。源站
 
 | SPA | 路由 | 页面模块 |
 | --- | --- | --- |
-| 客户 | `/`（兼容 `/products`） | 商品目录、类目/搜索、本人价格；未登录时同一 App 显示登录界面 |
+| 客户 | `/`（兼容 `/products`） | 商品目录、类目/搜索、本人价格及邀请活动入口条；带 `?register=1&invite=...` 时打开注册界面并按配置预填邀请码；未登录时同一 App 显示登录界面 |
+| 客户 | `/invite` | 独立公开邀请活动页：无需登录即可访问，不渲染客户商城 Header/Footer、浮动购物车或其它站点导航；未登录时仅使用 `GET /customer/storefront` 公开配置展示奖励金额、活动状态、参与步骤、好友注册说明、结算抵扣示例、防刷规则及与实际跳转一致的注册/登录入口，不请求个人奖励汇总，不展示个人邀请码/链接、余额、累计获得、邀请人数或邀请记录；已登录时增加本人邀请码/邀请链接、分享文案和奖励记录入口，不展示可用奖励余额、累计获得、邀请人数、冻结余额或奖励流水；奖励关闭或禁止获奖时明确提示并禁用复制分享 |
 | 客户 | `/certificates` | COA 列表和固定公开文件链接 |
 | 客户 | `/cart` | 购物车、地址选择、报价确认及建单；checkout 是页面内状态，不是独立 URL |
 | 客户 | `/orders` | 历史、详情侧栏、付款/取消操作；订单详情和付款不是独立 `/:id` 路由 |
-| 客户 | `/account`、`/security`、`/referrals` | 资料、地址、密码、推荐与历史佣金；通过同一 App 状态切换账户子页面 |
+| 客户 | `/account`、`/security`、`/referrals`、`/rewards` | 资料、地址、密码、推荐与历史佣金、邀请奖励；“推荐”和“奖励”是账户页两个独立页签，按佣金开关和奖励配置或历史分别显示并独立加载；通过同一 App 状态切换账户子页面 |
 | 后台 | `/admin` | 概览面板；未登录时同一 App 显示后台登录界面 |
 | 后台 | `/admin/order-audit` | 待审核订单查询和审核决定 |
 | 后台 | `/admin/orders` | 审核通过的订单、履约、订单导出 |
 | 后台 | `/admin/finance`、`/admin/billing` | 佣金、结算详情、关联订单、账单和导出；通过 `adminMode` 复用 finance 页面 |
+| 后台 | `/admin/credits` | 抵扣金页面，包含“获取记录”和“使用流水”两个独立页签及关键字、状态/类型、日期筛选；要求 `credits` 菜单 |
 | 后台 | `/admin/products`、`/admin/certificates`、`/admin/categories` | 商品、COA 和类目管理 |
-| 后台 | `/admin/users`、`/admin/payments`、`/admin/permissions` | 客户、收款渠道、成员权限；`customers`、`settings`、`members` 是代码中的页面别名/状态名 |
+| 后台 | `/admin/users`、`/admin/payments`、`/admin/permissions` | 客户、收款渠道、成员权限；`customers`、`settings`、`members` 是代码中的页面别名/状态名；客户管理操作列保留客户级抵扣金弹窗 |
 
 当前前端保持一个 SPA 和一个 `App.vue`，不拆分 `customer/dist`、`admin/dist`。这对当前商户独立目录和小规模页面集合更简单，避免两套构建产物和路由回退配置；商户数据隔离由服务端身份和 Repository 查询保证，不由构建产物划分。手工 pathname 路由和单文件组件的维护性较弱；后续页面明显增长时，可在不改变 API 的前提下先引入 Vue Router、拆分页面组件，再评估是否拆成两个 SPA。
 
 ### 10.2 状态和请求管理
 
 - `App.vue` 的 ref/reactive 保存当前身份展示、购物车服务端响应、语言与短期页面状态；不把订单、资金、权限当作本地事实源。持久化存语言等偏好、按客户/后台隔离的 JWT 及卖家多账号登录列表；JWT 在 `localStorage` 保存至 30 天到期或服务端撤销，不保存密码或 Demo 账户。
+- `registration-invite.ts` 统一解析 `?register=1&invite=...`：邀请码仅做 trim、转大写和 `[0-9A-Z]{3,8}` 格式归一化；仅当商户开放注册时打开注册界面，仅当佣金或邀请奖励任一开启时预填邀请码，无效或未启用的参数直接忽略而不提示账号或推荐关系存在。邀请活动页与账户奖励页签复制邀请链接时使用当前商城 origin，并以 URL 编码携带 `register=1&invite=...`。
+- `CustomerReferralPromo.vue` 作为商品主内容区的全宽横向入口条展示，不占侧栏、不固定悬浮；接收服务端 storefront 配置和客户奖励汇总，展示每邀请一人奖励金额、核心权益说明和登录后的可用余额，只保留一个主入口链接导航到 `/invite`；入口条内不展示邀请码、复制操作、参与步骤或防刷说明，也不在浏览器计算余额或奖励状态。`CustomerInvitePage.vue` 在 `App.vue` 中作为 `/invite` 的独立顶层分支渲染，不经过客户商城壳子。未登录时不读取个人奖励汇总，只使用 storefront 公开配置展示活动主视觉、奖励与参与步骤、好友注册说明、结算抵扣示例、防刷规则及注册/登录入口；注册/登录按钮通过 App 明确分发：`register` 打开 `/?register=1` 并在有效 `invite` 参数下预填，`login` 打开 `/`，不展示复制链接、复制邀请码、分享邀请文案或查看奖励记录等需登录操作；如 URL 携带合法 `invite` 参数，仅用于提示并生成注册深链预填，不展示邀请人身份或余额。已登录时使用服务端奖励汇总增加邀请码/链接、可复制邀请文案和奖励记录入口，奖励记录入口进入客户账户“奖励”页签；不展示可用奖励余额、累计获得、邀请人数、冻结余额或奖励流水，也不展示比例佣金概念；活动关闭或客户被禁止获奖时禁用复制分享并提示状态，不根据页面状态推断资格。`SellerCustomerRewardModal.vue` 由客户管理操作列打开，复用 `customers` 菜单权限，弹窗在卖家主题层使用最高 1360px 的宽度以完整展示表格，读取服务端汇总、固定 10 条分页的邀请记录和奖励流水；邀请记录展示被邀请用户最近访问 IP 与最近访问时间，且仅由商家接口返回；存在冻结余额时禁用清空，清空必须填写原因并二次确认，成功后刷新弹窗和客户列表。`SellerCreditPage.vue` 由 `/admin/credits` 菜单挂载，复用 `adminCreditApi` 和 `SellerSearchField`、`CustomerDatePicker`，两个页签分别保存筛选和页码，展示服务端返回的全部获取记录或使用流水，不在前端汇总或改写金额事实。
 - `src/lib/api.ts` 统一附加对应 Bearer；请求期间禁用触发请求的按钮并设置 `aria-busy`，请求结束后恢复，401 会清理对应 token。前端不发送通用幂等键。
-- 当前通过 Nginx SPA 回退加载同一个 `index.html`，`App.vue` 根据 pathname 和 `history.pushState` 恢复客户/后台页面，再获取 `/me`。订单详情、付款、checkout 使用页面内 ref 状态而不是 `/:id` 子路由；客户端路由只是体验层，后端每次重新授权。
+- 当前通过 Nginx SPA 回退加载同一个 `index.html`，`App.vue` 根据 pathname 和 `history.pushState` 恢复客户（含 `/referrals`、`/rewards` 账户页签）/后台页面，再获取 `/me`。订单详情、付款、checkout 使用页面内 ref 状态而不是 `/:id` 子路由；客户端路由只是体验层，后端每次重新授权。
 - 编辑页保存时提交当前表单值，由服务端在事务内锁行并重新读取状态；成功以服务端完整响应替换，再刷新相关列表/汇总；状态冲突保留输入供用户对照，不自动覆盖新状态。
 - 客户定价和总额由服务端返回，前端可显示编辑预估但标记待确认；精确金额使用十进制展示工具，禁止 JS 二进制浮点结果作为成交参数。
 - 筛选进入路由 query，详情返回恢复条件、页码与滚动。导出先按点击时的筛选条件获取匹配数，成员确认后再同步生成；筛选变更清空批量结佣选择。
@@ -984,9 +1037,11 @@ Nginx 不映射上传目录、不提供通用 `/files/` 静态 location。源站
 
 下单前报价变化展示原价/新价与运费变化，客户确认新报价后产生新命令键。提交中禁用重复点击；超时展示结果未知并查询原命令，不直接宣布失败。上传列表逐文件显示状态，失败附件不计入有效节点；提交前仍需后端验证。
 
-后台内容区桌面上边距和左右边距均为 16px，窄屏为 12px；顶部栏左右内边距与内容区对齐。订单管理列表不展示更新时间列，接口的 updatedAt 字段继续用于乐观冲突检查。订单管理点击订单号立即打开详情弹窗，调用已有 `/admin/orders/{id}` 接口；弹窗覆盖加载、失败重试和关闭状态，请求期间禁用订单号入口，关闭后不接收迟到结果，列表筛选和页码保留。商家端订单详情将服务端 status 标签置于顶部订单号旁，将 paymentStatus 标签通过付款记录组件的 status 插槽置于标题旁，移除独立状态行；取消订单隐藏支付标签，标题和标签支持窄屏换行。订单详情标题旁提供“复制订单”按钮，按整单快照复制订单号、收货人及联系方式、客户邮箱，以及所有商品 SKU 和数量；成功或失败在弹窗内提示，3 秒后自动清除。商品管理列表的赠品标签按服务端 `productType` 显示在名称旁，订单详情则按订单商品类型快照显示，不能仅根据零价推断。零价赠品客户只读，后台根据状态显示编辑能力。客户管理列表显示客户当前推荐人姓名，姓名下方以小字显示该客户当前佣金率，无推荐人时显示 `-`，佣金功能关闭时不显示费率；列表显示注册时间和“最近访问”，两者均支持升降序排序，“最近访问”第一行显示年月日，第二行显示访问次数，未访问客户排序在有效时间之后；列表不展示总金额和待支付金额列。客户管理页可从客户行打开该客户的订单记录和直接推荐客户分页；订单号进入客户归属校验后的订单详情。佣金列表的已结算行进入结算明细，佣金/账单关联订单进入同一后台订单详情。打包显示至少一图要求；发货仅运单号必填，承运商和面单选填；收货、完成仅确认。退出说明会使该账号各端登录失效。买家订单详情的运单复制使用图标按钮，复用现有详情复制图标样式并提供 aria-label/title，通过 copyValue 事件复用 Transaction ID 的 copyCustomerValue 与 CustomerNotice 临时提示，成功显示“运单号已复制”，失败沿用统一提示，3 秒后自动关闭。复制失败保留文本供手动复制；买家与商家在每个有运单号的包裹上提供“查询物流”入口，按该包运单号构造 17TRACK 链接，添加 `noopener noreferrer`，不发送地址、姓名或 JWT；站内不保存第三方实时物流轨迹。
+后台内容区桌面上边距和左右边距均为 16px，窄屏为 12px；顶部栏左右内边距与内容区对齐。订单管理列表不展示更新时间列，接口的 updatedAt 字段继续用于乐观冲突检查。订单管理点击订单号立即打开详情弹窗，调用已有 `/admin/orders/{id}` 接口；弹窗覆盖加载、失败重试和关闭状态，请求期间禁用订单号入口，关闭后不接收迟到结果，列表筛选和页码保留。商家端订单详情将服务端 status 标签置于顶部订单号旁，将 paymentStatus 标签通过付款记录组件的 status 插槽置于标题旁，移除独立状态行；取消订单隐藏支付标签，标题和标签支持窄屏换行。订单详情标题旁提供“复制订单”按钮，按整单快照复制订单号、收货人及联系方式、客户邮箱，以及所有商品 SKU 和数量；成功或失败在弹窗内提示，3 秒后自动清除。商品管理列表的赠品标签按服务端 `productType` 显示在名称旁，订单详情则按订单商品类型快照显示，不能仅根据零价推断。零价赠品客户只读，后台根据状态显示编辑能力。客户管理列表显示客户当前推荐人姓名，姓名下方以小字显示该客户当前佣金率，无推荐人时显示 `-`，佣金功能关闭时不显示费率；禁用客户在用户名旁显示禁用图标和“已禁用”标记；列表显示可排序的抵扣金余额、注册时间和“最近访问”，“最近访问”依次显示年月日、访问次数和最近 IP，未访问客户排序在有效时间之后；列表不展示总金额和待支付金额列。客户管理列表默认不显示选择框，点击“批量删除”后进入选择模式，才显示行选择框、全选当前页及“确认删除”“取消”按钮；点击“确认删除”后仍须二次确认才批量软删除，取消选择模式或取消二次确认均不发请求，删除导致当前页不存在时回退到有效页；操作列提供“奖励记录”入口并以加宽弹窗展示客户奖励明细。客户管理页可从客户行打开该客户的订单记录和直接推荐客户分页；订单号进入客户归属校验后的订单详情。佣金列表的已结算行进入结算明细，佣金/账单关联订单进入同一后台订单详情。打包显示至少一图要求；发货仅运单号必填，承运商和面单选填；收货、完成仅确认。退出说明会使该账号各端登录失效。买家订单详情的运单复制使用图标按钮，复用现有详情复制图标样式并提供 aria-label/title，通过 copyValue 事件复用 Transaction ID 的 copyCustomerValue 与 CustomerNotice 临时提示，成功显示“运单号已复制”，失败沿用统一提示，3 秒后自动关闭。复制失败保留文本供手动复制；买家与商家在每个有运单号的包裹上提供“查询物流”入口，按该包运单号构造 17TRACK 链接，添加 `noopener noreferrer`，不发送地址、姓名或 JWT；站内不保存第三方实时物流轨迹。
 
 首版按 PRD 验证加载、空态、错误、冲突、无权限与键盘焦点；客户 375/768/1440、后台 1024/1440 宽度可操作。不得沿用预购/分开发货、银行卡或未实现自动支付的原型承诺。
+
+邀请活动入口条位于客户商品目录主内容区、商城介绍区之后和商品列表之前，横向铺满内容宽度，不占用商品栅格，也不在滚动时固定悬浮；窄屏自动换行且不遮挡商品。入口条只保留一个主操作按钮进入 `/invite` 独立活动页，不展示邀请码、复制操作、活动说明或防刷提示；`/invite` 不要求登录、不渲染商城 Header/Footer，桌面和窄屏均按主视觉、公开活动信息或本人邀请工具、参与步骤、抵扣示例和活动规则的阅读顺序展示，且不展示比例佣金概念。未登录时只展示公开活动内容，不显示个人余额、累计获得、邀请人数、邀请码/链接或奖励记录；注册/登录按钮必须与实际跳转一致，注册进入注册页（有效 `invite` 参数时预填），登录进入登录页，不提供复制/分享/查看奖励记录等需登录操作；已登录时展示个人邀请码/链接和可复制邀请文案，不展示可用奖励余额、累计获得、邀请人数或冻结余额，复制失败时保留文本并给出提示，活动关闭或禁止获奖时禁用分享按钮并显示服务端状态。客户账户将“推荐”和“奖励”拆分为两个独立页签：“推荐”仅按佣金开关显示并加载佣金数据；“奖励”在功能开启或存在历史奖励或禁止获奖标记时显示，功能关闭时仍展示历史并明确提示活动已关闭但已有奖励仍可用于本商户订单；“奖励”页签仅展示余额摘要和邀请记录，标题右侧提供使用主题色变量、带图标和文字的 Invite link 复制按钮，点击复制当前邀请链接而不跳转，并在按钮旁提示成功或失败，同时保证主题 hover 状态下图标与文字对比度；冻结余额为 0 时不展示冻结统计，不单独展示邀请码、不加载奖励流水，也不提供整块复制分享区、教程和邀请分享；这些内容保留在独立活动页。活动页“查看奖励记录”进入“奖励”页签。结算页展示奖励抵扣 `C` 与最终现金应付 `S + F - C`，原报价仍为 `S + F`；全额抵扣时订单详情显示“等待商家人工审核”，不显示付款入口，也不允许提交 0 元付款。商家新增 `credits` 抵扣金一级菜单，查询本商户全部客户的获取记录和使用流水，获取记录对已发放奖励提供“撤回奖励”二次确认操作，成功后刷新记录与流水；状态筛选包含“已撤回”，流水类型包含“撤回奖励”，撤回导致当前页不存在时回退到有效页。客户管理操作列提供“奖励记录”弹窗，弹窗展示的余额、冻结、记录、流水和清空结果全部以服务端响应为准。
 
 商家 `SellerParcelManager` 采用逐包装箱，在同一页完成商品勾选、数量、图片和备注，支持“这一包装剩余全部 / 只装一部分”。每次保存一个包裹，“保存（仅此包）”返回列表，“保存，继续下一包”以响应中的剩余数量、订单版本和可执行操作创建下一空草稿；实际编号及状态以服务端为准。数量/空包错误聚焦对应商品，缺图定位图片区域。包裹管理不提供重新分包、批量操作、包裹选择复选框和常驻刷新按钮，包裹行直接提供“发货”及“确认收货”；加载失败或版本冲突时保留重读入口。发货表单承运商在运单号上方，仅运单号显示红色必填星号，快递面单上传区标记选填。`ParcelPhotoPicker` 复用图片选择、预览及移除样式，打包仅允许一张 JPG/PNG/GIF/BMP 图片，并提供选择图片和调用设备后置摄像头拍摄两种入口；面单可追加、拖入，额外允许 PDF 并提供文档预览，每包最多 10 个面单文件。订单附件单文件不超过 15 MiB，本地 URL 在移除/卸载时释放。提交时显示进度并禁用操作；上传或版本冲突保留输入并要求重读订单。商品列表及表单可滚动，底部保存操作保持可见；进入下一包重置滚动位置。草稿在同一弹窗返回列表后可续填，关闭或重读清空，不新增数据库字段或浏览器持久化数据。
 
@@ -1149,7 +1204,7 @@ URL 统一使用 jdbc:mysql 协议，驱动类为 com.mysql.cj.jdbc.Driver，连
 
 ### 11.4 初始化、备份与恢复
 
-经明确授权后，仅对全新空库执行 [init_mysql56.sql](init_mysql56.sql)。如需同时创建首个平台管理员，执行前在同一会话设置平台账号、姓名及 Argon2id 摘要变量；未设置时不创建账号。平台登录后创建商户及其首个卖家管理员。不提供默认密码，不由应用自动初始化。既有数据库如缺少邮箱注册表和字段，由管理员核对后人工执行 [upgrade_customer_registration.sql](upgrade_customer_registration.sql)；如缺少客户日请求统计字段，人工执行 [upgrade_customer_request_count.sql](upgrade_customer_request_count.sql)；如尚无 COA 公开查询索引，人工执行 [upgrade_public_coa_indexes.sql](upgrade_public_coa_indexes.sql)。上述文件均不是自动迁移，不由应用执行。使用本版本初始化脚本新建的数据库已包含这些表和字段，不运行升级文件。
+经明确授权后，仅对全新空库执行 [init_mysql56.sql](init_mysql56.sql)。如需同时创建首个平台管理员，执行前在同一会话设置平台账号、姓名及 Argon2id 摘要变量；未设置时不创建账号。平台登录后创建商户及其首个卖家管理员。不提供默认密码，不由应用自动初始化。既有数据库如缺少邮箱注册表和字段，由管理员核对后人工执行 [upgrade_customer_registration.sql](upgrade_customer_registration.sql)；如缺少客户日请求统计字段，人工执行 [upgrade_customer_request_count.sql](upgrade_customer_request_count.sql)；如缺少客户最近访问 IP，人工执行 [upgrade_customer_management.sql](upgrade_customer_management.sql)；如尚无 COA 公开查询索引，人工执行 [upgrade_public_coa_indexes.sql](upgrade_public_coa_indexes.sql)；如缺少邀请奖励商户配置、订单抵扣字段及四张奖励表，人工执行 [upgrade_referral_rewards.sql](upgrade_referral_rewards.sql)。上述文件均不是自动迁移，不由应用执行。使用本版本初始化脚本新建的数据库已包含这些表和字段，不运行升级文件。
 
 各商户分别准备自己的商品、库存、COA、客户和收款渠道后开放下单。商户按 V1～V6 保存六档非负 USD 基础运费，开通时六档均须配置；可选门槛留空关闭，非空门槛必须为正且最多两位小数。平台管理员在商户管理页维护。保存立即影响对应等级的新报价，旧报价提交时按当前门槛及报价商品小计校验实际运费，已创建订单始终保留运费快照；修改旧 app.store.shipping-fee 或重启应用不会更新商户运费。
 
@@ -1179,16 +1234,16 @@ CSV 每个订单一行，全部有效包裹运单按包号顺序在运单单元�
 
 ## 12. 测试与验收设计
 
-本文交付为技术文档，以下是实施后需要执行的验证，不是当前已有通过结果。PRD AC-01～AC-79 是原业务验收基线；AC-80～AC-83 新增订单审核门禁、库存回补及 V5/V6 价格场景。
+本文交付为技术文档，以下是实施后需要执行的验证，不是当前已有通过结果。当前验收映射覆盖 PRD AC-01～AC-114；其中 AC-100～AC-112 覆盖邀请注册奖励、订单抵扣、商家清空、跨商户隔离及导出验收，AC-113～AC-114 覆盖客户管理增强与奖励撤回验收。
 
 ### 12.1 验证层次
 
 | 层次 | 验证范围 |
 | --- | --- |
-| 领域单元测试 | 金额精度、逐单佣金舍入、三组状态机、金额锁定、允许动作 |
-| MySQL 集成测试 | 使用真实 MySQL 5.6.51（兼容环境或 Testcontainers）；软删除唯一性、随机 Base36 code 冲突重试、email/account 规范化唯一性、行锁、回滚、订单号唯一索引冲突与重试、COA 快照、收款/结算/账单唯一性；不以 H2 替代这些语义 |
-| API 测试 | 客户/后台隔离、菜单授权、当前账号状态、并发状态冲突、同报价重复提交、字段白名单、上传/file_uuid 引用校验及签名下载边界 |
-| 前端端到端 | 创建→付款→履约、先完成后付款/结佣、地址、各端筛选/时区、跨页导出、成员撤权、后端签名文件预览 |
+| 领域单元测试 | 金额精度、逐单佣金舍入、邀请奖励金额与抵扣上限、全额抵扣状态、三组状态机、金额锁定、允许动作 |
+| MySQL 集成测试 | 使用真实 MySQL 5.6.51（兼容环境或 Testcontainers）；软删除唯一性、随机 Base36 code 冲突重试、email/account 规范化唯一性、行锁、回滚、订单号唯一索引冲突与重试、COA 快照、收款/结算/账单唯一性；客户批量软删除整批回滚、最近访问 IP 时序、邀请奖励唯一键、奖励账户行锁与余额非负、订单抵扣申请唯一、撤回余额校验、清空冻结余额拒绝；不以 H2 替代这些语义 |
+| API 测试 | 客户/后台隔离、菜单授权、当前账号状态、并发状态冲突、同报价重复提交、字段白名单、上传/file_uuid 引用校验及签名下载边界；客户批量删除、注册邀请码校验、平台奖励配置、客户奖励汇总/记录/流水、商家撤回与清空、下单使用奖励及全额抵扣订单接口 |
+| 前端端到端 | 创建→付款→履约、先完成后付款/结佣、地址、各端筛选/时区、跨页导出、成员撤权、后端签名文件预览；客户额度/IP/批量删除、邀请活动卡、注册深链、奖励抵扣、全额抵扣人工审核提示、账户历史奖励及商家奖励记录弹窗与撤回操作 |
 | 发布验证 | 静态深层路由刷新、API 不回退 HTML、生产无 Node 进程、重启持久化、备份恢复及历史文件哈希 |
 
 并发测试只覆盖双击、两标签或两个运营同时操作的正确性，不引入高并发压测交付目标。时间使用可替换 Java Clock，便于午夜、月末与时区测试。
@@ -1197,20 +1252,26 @@ CSV 每个订单一行，全部有效包裹运单按包号顺序在运单单元�
 
 | 场景 | 预期与证据 | PRD 验收 |
 | --- | --- | --- |
-| 建号/身份 | 商家后台建号与商户开放时的邮箱自助注册并存；自动生成三位大写 Base36 code，生成前查库、冲突重试并由唯一索引兜底，商家编辑可改为 3～8 位，比较不区分大小写、软删除不重用；email/account 由应用 trim 并转为小写后唯一 | AC-01/21/23/29/30/39/40/68/74/96/97 |
+| 建号/身份 | 商家后台建号与商户开放时的邮箱自助注册并存；自动生成三位大写 Base36 code，生成前查库、冲突重试并由唯一索引兜底，商家编辑可改为 3～8 位，比较不区分大小写、软删除不重用；email/account 由应用 trim 并转为小写后唯一；有效邀请码只解析同商户启用客户，不改变注册默认等级 | AC-01/21/23/29/30/39/40/68/74/96/97/100/101/108 |
 | JWT 与撤权 | 无 HttpSession/会话表；退出/改密/停用后旧 JWT 在下一请求失败；撤权后旧页 403，客户 token 不可调后台 | AC-02/39/51/60/74 |
 | 目录/定价 | 正品零价拒绝、空等级价回默认、赠品不开放客户采购、类目排序/停用生效 | AC-03～06/32/33/41 |
 | 报价与编号 | 同一 quoteToken 最多创建一个订单并返回 `QUOTE_ALREADY_USED`；订单号符合 `YYYYMMDD + 5 位数字` 且依靠唯一索引防止重复；运费或门槛变化造成实际运费变化时需重确认 | AC-07～10/65/68/73/76 |
 | 库存 | 10→7→5→10→10；多商品不足整体回滚；发货不再扣库存；下架不阻止旧单合法操作 | AC-09/17/19/20/24/69/77 |
-| 金额与收款 | 所有入口 S+F-D；优惠在尚无收款的待审核订单可设置；付款申报不锁定审核正品和优惠额；审核通过后商品明细和金额冻结；同总额换行也失败；逐笔追加 receipt，同一申报只确认一次，交易号跨订单可重复 | AC-11～14/18/25/37/38/41/62/70/71/75/84～86 |
+| 金额与收款 | 所有入口最终现金应付 `S+F-D-C`；优惠在尚无收款的待审核订单可设置；邀请奖励抵扣 `C` 下单后不变；付款申报不锁定审核正品和优惠额；审核通过后商品明细和金额冻结；同总额换行也失败；逐笔追加 receipt，同一申报只确认一次，交易号跨订单可重复；现金应付为 0 的全额抵扣订单不登记收款、不提交 0 元申报 | AC-11～14/18/25/37/38/41/62/70/71/75/84～86/104/105 |
 | 付款/履约独立 | 未付款可完成，完成后可付款核验；无核验拒绝、退款、客户收货或回退接口 | AC-26～28/61/63 |
 | 节点图片 | 每包恰好一张打包图、发货面单选填；已提交附件须有效且不同阶段不可复用；附件失败不推进；收货/完成不强制图片 | AC-27/72 |
 | COA 资料 | 一证最多一有效商品；元数据来自证书；未完成/取消读最新；完成快照原子且空集合不回退；原文件不覆盖 | AC-16/34～36/51/58/66/78 |
-| 佣金 | 逐单 0.01+0.01=0.02；审核通过即待结，不要求完成或收款；关系变更不追溯；结算后金额锁定且订单不可取消；0% 不创建计提/应付/结算且不入列表；批量冲突不部分落账 | AC-42～47/64，0% 以本次新要求覆盖 |
-| 账单/统计/时间 | 待支付含待验证且排除取消；应收应付不混加；两账单日期均为下单日期，跨月核验不改变归属 | AC-15/31/48/52/54/79 |
-| 权限关联详情 | 仅佣金菜单可结佣/导出/读关联订单，但不可改订单；推荐人不得看他人地址/收款凭证 | AC-02/39/51/67 |
+| 佣金 | 逐单 0.01+0.01=0.02；审核通过即待结，不要求完成或收款；关系变更不追溯；结算后金额锁定且订单不可取消；0% 不创建计提/应付/结算且不入列表；批量冲突不部分落账；奖励抵扣不改变佣金基数 `S-D`，邀请奖励与佣金可叠加 | AC-42～47/64/103/109，0% 以本次新要求覆盖 |
+| 邀请奖励发放 | 新商户默认关闭且金额 10.00；金额非负、最多两位小数、开启时大于 0；注册成功与邀请奖励发放同事务，历史金额保存快照；同一被邀请客户最多一条记录；奖励关闭只停止后续发放，不清空既有余额；禁止获奖客户的后续奖励记录为 `blocked` 且不增加余额 | AC-100～102/107/108 |
+| 奖励抵扣与审核流转 | 下单选择奖励时锁账户并按 `C=min(可用余额,S+F)` 冻结，余额不足不创建订单；审核通过 `frozen -> used`；拒绝或合法取消 `frozen/used -> refunded` 退回；打回审核 `used -> frozen` 且 `attempt_no+1`；全额抵扣为 `paid` 且 `creditAuditPending=true`，仍须人工审核且无付款入口；余额与流水不超扣、不双退 | AC-103～106/111 |
+| 商家清空与隔离 | 仅 `customers` 菜单可打开并提交清空；原因 trim 后 1～500 字；存在冻结余额拒绝清空；成功后可用余额归零、禁止继续获奖、写 `clear` 流水，不取消已有订单；跨商户客户、奖励、订单和邀请码全部隔离；平台不提供直接改余额入口 | AC-107/108 |
+| 客户管理增强 | 客户列表显示抵扣金余额并支持升降排序；最近访问显示最近登录或已认证访问 IP，延迟同步旧数据不覆盖新 IP；默认不显示选择框，点击批量删除后进入选择模式，点击确认删除后仍须二次确认，取消不发请求，1～100 个 ID 全属于当前商户且事务整批成功，成功后 `deleted=id`、停用、旧 JWT 失效并从列表隐藏，历史事实保留 | AC-113 |
+| 奖励撤回 | 仅 `credits` 菜单可撤回本商户 `issued` 奖励；锁奖励与账户并校验可用余额，扣减可用余额、冻结余额和禁止获奖标记不变，状态改 `withdrawn` 并写唯一 `withdraw` 流水；重复、余额不足、非 `issued`、跨商户或无权限均拒绝且无副作用 | AC-114 |
+| 账单/统计/时间 | 待支付含待验证且排除取消；有效订单总额和应收账单金额取 `S+F-D-C`；全额抵扣应收账单为 0、无现金收款、计入已付清订单数；累计实收只含现金收款；应收应付不混加；两账单日期均为下单日期，跨月核验不改变归属 | AC-15/31/48/52/54/79/109 |
+| 权限关联详情 | 仅佣金菜单可结佣/导出/读关联订单，但不可改订单；推荐人不得看他人地址/收款凭证；邀请奖励弹窗复用 `customers` 权限，全商户获取记录与使用流水要求 `credits` 菜单 | AC-02/39/51/67/107/108 |
 | 地址/账户 | 首地址默认、删除默认自动维护；账户切换不串购物车/地址，资料与快照分开 | AC-10/21～23/30 |
-| 导出 | 先计数并确认后同步下载；取消不导出；零行或超过上限不能确认；筛选快照传递给计数和生成；订单每单一行；公式注入防护 | AC-47/49/50/57 |
+| 导出 | 先计数并确认后同步下载；取消不导出；零行或超过上限不能确认；筛选快照传递给计数和生成；订单每单一行且末尾依次包含“包裹数”“邀请奖励抵扣”，订单总额为最终现金应付、累计已收不含奖励抵扣；公式注入防护 | AC-47/49/50/57/109 |
+| 前端体验 | 商品主内容区在商城介绍与商品列表之间展示全宽横向活动入口条，精简展示金额、核心权益、余额和唯一入口，不占侧栏、不固定悬浮、窄屏换行；`/invite` 公开可访问且不渲染商城 Header/Footer，未登录展示活动信息及与实际跳转一致的注册/登录入口，不展示个人余额、邀请码/链接、累计获得或复制/分享/查看记录等操作；登录后增加邀请工具和奖励记录入口但不展示余额/累计获得等统计；活动说明、参与步骤和防刷规则统一放在活动页，关闭或封禁时禁用分享；深链仅在开放注册且佣金或奖励任一开启时预填邀请码；账户在奖励关闭但有历史时仍可查；商家新增 `credits` 抵扣金一级菜单查看全商户获取记录与使用流水，客户管理操作列保留客户级奖励弹窗 | AC-110 |
 | 体验与运维 | 双语/响应式/键盘、刷新一致、重启不丢、日志无令牌密码、恢复后历史文件可查 | AC-53/55～60 |
 
 额外技术验收：
@@ -1221,6 +1282,9 @@ CSV 每个订单一行，全部有效包裹运单按包号顺序在运单单元�
 4. 同键不同内容返回冲突；提交后断开连接重试返回原结果；重启后仍可查询，不重复分配编号/扣库存/收款/结算。
 5. COA 替换、转移、删除与订单完成并发，完成结果只能是一次一致资料集合，不能新旧混合；没有当前资料仍可完成。
 6. 部署机不安装 Node 仍可完整运行商城；开发/CI 的 Node 依赖须清楚记录，不宣称构建也不依赖 Node。
+7. 邀请奖励账户在并发注册、下单、审核、取消、撤回和打回审核下，可用与冻结余额始终非负，账户余额变化与每笔流水的 delta、前后余额一致；业务键和唯一索引阻止重复发放、冻结、使用、退回、重冻、撤回或清空。
+8. 使用邀请奖励的订单在审核通过、拒绝、客户取消、打回审核和再次审核之间切换时，订单抵扣申请状态与账户余额同步变化，且不改变订单 `credit_amount` 快照或佣金基数 `S-D`。
+9. 全额抵扣订单的现金收款事实始终为零，付款申报/收款接口拒绝 0 元操作，账单金额、已付清订单数、累计实收和订单 CSV 口径相互一致。
 
 ## 13. 实施顺序与源码追踪
 
@@ -1259,9 +1323,9 @@ CSV 每个订单一行，全部有效包裹运单按包号顺序在运单单元�
 
 ### 14.1 交付与执行范围
 
-脚本：[doc/init_mysql56.sql](init_mysql56.sql)。包含完整业务表、字段、必要索引及固定行；不含环境账号口令、模拟业务数据、可登录默认 seller 用户。文件清单使用 `file_asset` 表；JWT 不建会话存储表。平台访问审计表、平台查询索引、商户管理员标记和订单佣金开关快照均已包含在此初始化脚本中。项目没有通用增量迁移框架；`doc/upgrade_customer_registration.sql`、`doc/upgrade_customer_request_count.sql`、`doc/upgrade_public_coa_indexes.sql`、`doc/upgrade_merchant_whatsapp.sql` 与 `doc/upgrade_merchant_telegram.sql` 是针对既有库的单次人工升级脚本，不由应用自动执行。
+脚本：[doc/init_mysql56.sql](init_mysql56.sql)。当前完整脚本共 39 张表，包含完整业务表、字段、必要索引及固定行；不含环境账号口令、模拟业务数据、可登录默认 seller 用户。文件清单使用 `file_asset` 表；JWT 不建会话存储表。平台访问审计表、平台查询索引、商户管理员标记、订单佣金开关快照，以及 `referral_reward`、`customer_credit_account`、`customer_credit_ledger`、`order_credit_application` 四张邀请奖励表和 `merchant.referral_reward_enabled/referral_reward_amount`、`sales_order.credit_amount`、`user.last_visit_ip` 字段均已包含在此初始化脚本中。项目没有通用增量迁移框架；`doc/upgrade_customer_registration.sql`、`doc/upgrade_customer_request_count.sql`、`doc/upgrade_customer_management.sql`、`doc/upgrade_public_coa_indexes.sql`、`doc/upgrade_merchant_whatsapp.sql`、`doc/upgrade_merchant_telegram.sql`、`doc/upgrade_referral_rewards.sql` 与 `doc/upgrade_seller_credits.sql` 是针对既有库的单次人工升级脚本，不由应用自动执行。
 
-本系统尚未部署，不存在已有业务库或升级步骤。此脚本只对新建空业务库初始化，使用普通 CREATE TABLE 而非 IF NOT EXISTS，执行前确认目标库为空。不会执行 DROP、DELETE、TRUNCATE、REPLACE，也不会重置已有配置。若执行中断，不使用 mysql --force 继续；由部署人员清理未完成的空库后重新执行完整脚本。MySQL DDL 隐式提交，因此不是整个文件的原子事务。平台管理员仅在脚本执行前设置了有效账号、姓名和 Argon2id 摘要变量时创建。
+`doc/upgrade_referral_rewards.sql` 仅用于确认缺少邀请奖励字段和表的既有数据库，不用于新建空库。存量商户的 `referral_reward_enabled` 默认保持关闭、`referral_reward_amount` 默认 `10.00`，存量订单 `credit_amount` 默认 `0.00`；脚本不回填历史邀请奖励或抵扣流水，也不自动创建客户奖励账户。`doc/upgrade_customer_management.sql` 仅向确认缺少该字段的既有 `user` 表添加可空 `last_visit_ip VARCHAR(64)`，不回填历史 IP、不修改其他表或业务数据；执行前应备份并确认字段不存在。`doc/upgrade_seller_credits.sql` 为存量数据库补充 `credits` 菜单、授予存量商户管理员该菜单并添加全商户抵扣金查询索引，普通成员保持原权限、由商户管理员另行授权；该脚本同样为人工执行，应用不会自动运行。`doc/init_mysql56.sql` 只对新建空业务库初始化，使用普通 CREATE TABLE 而非 IF NOT EXISTS，执行前确认目标库为空。完整初始化不会执行 DROP、DELETE、TRUNCATE、REPLACE，也不会重置已有配置。若初始化或升级中断，不使用 mysql --force 继续；MySQL DDL 隐式提交，因此不是整个文件的原子事务。平台管理员仅在脚本执行前设置了有效账号、姓名和 Argon2id 摘要变量时创建。
 
 ```sql
 -- 在 MySQL 5.6 中由受控 DDL 账号创建空库，开发库改名 dailyactivity_dev。
@@ -1277,12 +1341,13 @@ mysql --default-character-set=utf8mb4 -h 127.0.0.1 -u ddl_operator -p dailyactiv
 
 ### 14.2 初始化后检查
 
-1. 核对全部表为 InnoDB BASE TABLE，业务文本列为 utf8mb4_unicode_ci，file_asset.file_uuid 为 ASCII ascii_bin，无视图、外键、触发器、存储过程、生成列、原生 JSON 或二进制文件列。
-2. permission_menu 有 9 条固定菜单；file_asset 为空表但结构、UUID 主键、索引和状态字段必须存在。
+1. 核对全部 39 张表为 InnoDB BASE TABLE，业务文本列为 utf8mb4_unicode_ci，file_asset.file_uuid 为 ASCII ascii_bin，无视图、外键、触发器、存储过程、生成列、原生 JSON 或二进制文件列。
+2. permission_menu 有 11 条固定菜单（含 `credits` 抵扣金）；file_asset 为空表但结构、UUID 主键、索引和状态字段必须存在。
 3. 商户开通时设置 V1～V6 六档非负 shipping_fee，可选配置免邮门槛；购物车/报价按账号归属、客户等级及优惠前商品小计计算，订单保存下单实际运费快照。旧 app.store.shipping-fee 已移除。
 4. 核对软删除字段仅存在于支持软删除的表、永久唯一/有效关系唯一索引，以及所有复合索引字节长度 ≤767；付款交易号不单独建索引，按订单唯一关联读取。
 5. 在真实 MySQL 5.6 上验证建表、中文/四字节字符、DATETIME(6)、事务回滚、大小写归一化后的 Base36 code、分页 LIMIT 10 和重复结算/账单约束；新版本 MySQL 的成功不能替代 5.6 验证。
 6. 补充新验收：JWT exp-iat=2592000；Security 依赖为零；0% 不生成计提/应付/结算且接口拒绝绕过；所有分页均为 10；文件内容只在磁盘，`file_asset` 使用 file_uuid 主键且业务表全部保存 file_uuid；账单事实与订单、收款、佣金、结算事务一致；live 配置全部来自对应 YAML。
+7. 核对客户与奖励初始结构：`user.last_visit_ip` 为可空 `VARCHAR(64)`；`merchant.referral_reward_enabled` 默认 0、`referral_reward_amount` 默认 10.00，`sales_order.credit_amount` 默认 0.00；四张奖励表包含商户范围字段与设计索引，`referral_reward` 对被邀请客户唯一且状态支持 `issued/blocked/withdrawn`、`order_credit_application` 对订单唯一、`customer_credit_ledger.business_key` 唯一且流水类型支持 `withdraw`；MySQL 5.6 不执行 CHECK，余额非负、抵扣上限和撤回余额校验由事务内应用保证。
 
 ### 14.3 验证记录与限制
 

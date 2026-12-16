@@ -104,6 +104,50 @@ export type CustomerReferralSummary = {
   settledCommissionAmount?: number | string
 }
 
+export type ReferralRewardSummary = {
+  customerId: number
+  name: string
+  email: string
+  userCode: string
+  inviteCode: string
+  availableBalance: number | string
+  frozenBalance: number | string
+  blockedFromRewards: boolean
+  totalEarned: number | string
+  totalUsed: number | string
+  invitationCount: number
+  referralRewardEnabled: boolean
+  referralRewardAmount: number | string
+}
+
+export type ReferralRewardRecord = {
+  id: number
+  referrerId: number
+  referrerName: string
+  referredCustomerId: number
+  referredName: string
+  referredCode: string
+  referredEmail: string
+  rewardAmount: number | string
+  status: 'issued' | 'blocked' | string
+  issuedAt: string | null
+  createdAt: string
+}
+
+export type CreditLedgerEntry = {
+  id: number
+  orderId: number | null
+  orderNo: string | null
+  entryType: string
+  amount: number | string
+  availableDelta: number | string
+  frozenDelta: number | string
+  availableAfter: number | string
+  frozenAfter: number | string
+  note: string | null
+  createdAt: string
+}
+
 export type CustomerPaymentChannel = {
   id: number
   name: string
@@ -173,6 +217,9 @@ export type CustomerOrder = {
   remainingAmount: number | string
   discountAmount?: number | string
   grossTotal?: number | string
+  creditAmount?: number | string
+  preCreditTotal?: number | string
+  creditAuditPending?: boolean
   subtotal?: number | string
   shippingFee?: number | string
   buyerNote?: string

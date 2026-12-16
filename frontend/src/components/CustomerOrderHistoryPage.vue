@@ -228,8 +228,8 @@ function whatsappOrderUrl(orderNo: string) {
               <strong>{{ orderProgressLabel(order, t, statusLabel) }}</strong>
             </div>
             <div v-if="order.status !== 'cancelled'" :class="['order-state', 'order-payment-state', statusClass(order.paymentStatus)]">
-              <span class="order-state-label">{{ t('Payment status') }}</span>
-              <strong>{{ paymentStatusLabel(order.paymentStatus, t, statusLabel) }}</strong>
+              <span class="order-state-label">{{ t(order.creditAuditPending ? 'Review status' : 'Payment status') }}</span>
+              <strong>{{ order.creditAuditPending ? t('Awaiting manual review') : paymentStatusLabel(order.paymentStatus, t, statusLabel) }}</strong>
             </div>
           </div>
         </div>
@@ -237,11 +237,11 @@ function whatsappOrderUrl(orderNo: string) {
         <p v-if="order.fulfillmentSummary?.started" class="history-parcel-summary">{{ t('Parcels') }}: {{ order.fulfillmentSummary.parcelCount }} · {{ t('Shipped') }}: {{ order.fulfillmentSummary.shippedParcelCount }} · {{ t('Received') }}: {{ order.fulfillmentSummary.receivedParcelCount }}<span v-if="order.fulfillmentSummary.unpackedQuantity"> · {{ t('Unpacked items') }}: {{ order.fulfillmentSummary.unpackedQuantity }}</span></p>
         <div class="order-card-main">
           <div class="order-item-preview"><span class="order-item-count">{{ order.items?.length || 0 }}{{ t('items') }}</span><strong>{{ orderItemNames(order) || t('Order items') }}</strong></div>
-          <div class="order-total"><span>{{ t('Order total') }}<small v-if="Number(order.discountAmount) > 0"> · {{ t('Discount') }} {{ money(order.discountAmount) }}</small></span><strong>{{ money(order.total) }}</strong></div>
+          <div class="order-total"><span>{{ t(Number(order.creditAmount) > 0 ? 'Cash amount due' : 'Order total') }}<small v-if="Number(order.discountAmount) > 0"> · {{ t('Discount') }} {{ money(order.discountAmount) }}</small><small v-if="Number(order.creditAmount) > 0"> · {{ t('Store credit used') }} {{ money(order.creditAmount) }}</small></span><strong>{{ money(order.total) }}</strong></div>
         </div>
         <div class="order-card-foot">
           <div class="order-actions">
-            <button v-if="['unpaid', 'partially_paid'].includes(order.paymentStatus) && order.status !== 'cancelled'" class="action-button primary-action" type="button" :disabled="loading || pendingActions.has('payment-channel-load') || pendingActions.has('payment-submit')" @click="emit('openPayment', order)"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="4" width="15" height="12" rx="2"/><path d="M3 8h14M6 13h3"/></svg>{{ t('Pay now') }}</button>
+            <button v-if="['unpaid', 'partially_paid'].includes(order.paymentStatus) && order.status !== 'cancelled' && !order.creditAuditPending && Number(order.total) > 0" class="action-button primary-action" type="button" :disabled="loading || pendingActions.has('payment-channel-load') || pendingActions.has('payment-submit')" @click="emit('openPayment', order)"><svg viewBox="0 0 20 20" aria-hidden="true"><rect x="2.5" y="4" width="15" height="12" rx="2"/><path d="M3 8h14M6 13h3"/></svg>{{ t('Pay now') }}</button>
             <button v-if="order.allowedActions?.includes('edit')" class="action-button" type="button" :disabled="loading || pendingActions.has('order-edit')" @click="emit('editOrder', order)"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12.8 4.2 3 3M4 16l3.5-.8 8.8-8.8a2.1 2.1 0 0 0-3-3l-8.8 8.8L4 16Z"/></svg>{{ t('Edit') }}</button>
             <button class="action-button" type="button" :disabled="loading || pendingActions.has('order-detail')" @click="emit('openOrder', order)">{{ t('Detail') }}</button>
             <button v-if="order.allowedActions?.includes('cancel')" class="action-button danger-action" type="button" :disabled="loading || pendingActions.has('order-cancel')" @click="emit('cancelOrder', order)"><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="m7.5 7.5 5 5m0-5-5 5"/></svg>{{ t('Cancel') }}</button>
@@ -271,6 +271,7 @@ function whatsappOrderUrl(orderNo: string) {
       </header>
       <div class="customer-order-modal-body">
         <p v-if="selectedOrder.paymentLinkRequested && selectedOrder.paymentStatus !== 'paid'" class="payment-link-request-badge detail-payment-link-requested">{{ t('Online payment link requested') }}</p>
+        <p v-if="selectedOrder.creditAuditPending" class="credit-audit-banner" role="status">{{ t('Store credit covers the full order. The seller will still review it manually.') }}</p>
         <section class="order-progress-section">
           <h3>{{ t('Order Progress Timeline') }}</h3>
           <p v-if="selectedOrder.status === 'cancelled'" class="order-progress-cancelled">{{ t('Order cancelled; fulfillment stopped.') }}</p>
@@ -307,7 +308,8 @@ function whatsappOrderUrl(orderNo: string) {
           <div><span>{{ t('Subtotal') }}</span><strong>{{ money(selectedOrder.subtotal) }}</strong></div>
           <div><span>{{ t('Shipping') }}</span><strong>{{ money(selectedOrder.shippingFee) }}</strong></div>
           <div v-if="Number(selectedOrder.discountAmount) > 0"><span>{{ t('Discount') }}</span><strong>−{{ money(selectedOrder.discountAmount) }}</strong></div>
-          <div class="order-detail-grand-total"><span>{{ t('Order total') }}</span><strong>{{ money(selectedOrder.total) }}</strong></div>
+          <div v-if="Number(selectedOrder.creditAmount) > 0"><span>{{ t('Store credit applied') }}</span><strong>−{{ money(selectedOrder.creditAmount) }}</strong></div>
+          <div class="order-detail-grand-total"><span>{{ t(Number(selectedOrder.creditAmount) > 0 ? 'Cash due after store credit' : 'Order total') }}</span><strong>{{ money(selectedOrder.total) }}</strong></div>
           <template v-if="selectedOrder.status !== 'cancelled' && ['pending_verification', 'partially_paid'].includes(selectedOrder.paymentStatus || '')">
             <div><span>{{ t('Amount paid') }}</span><strong>{{ money(selectedOrder.paidAmount) }}</strong></div>
             <div><span>{{ t('Remaining to pay') }}</span><strong>{{ money(selectedOrder.remainingAmount) }}</strong></div>
@@ -315,8 +317,8 @@ function whatsappOrderUrl(orderNo: string) {
         </section>
         <OrderPaymentRecords :order-id="selectedOrder.id" area="customer" :t="t" :money="money" :format-date-time="formatDateTime" @copy-value="(value, message) => emit('copyValue', value, message)">
           <template #status>
-            <span v-if="selectedOrder.status !== 'cancelled' && selectedOrder.paymentStatus" :class="['detail-payment-badge', statusClass(selectedOrder.paymentStatus)]" :aria-label="`${t('Payment status')}: ${paymentStatusLabel(selectedOrder.paymentStatus, t, statusLabel)}`">
-              <span class="detail-payment-dot"></span>{{ paymentStatusLabel(selectedOrder.paymentStatus, t, statusLabel) }}
+            <span v-if="selectedOrder.status !== 'cancelled' && selectedOrder.paymentStatus" :class="['detail-payment-badge', statusClass(selectedOrder.paymentStatus)]" :aria-label="`${t('Payment status')}: ${selectedOrder.creditAuditPending ? t('Awaiting manual review') : paymentStatusLabel(selectedOrder.paymentStatus, t, statusLabel)}`">
+              <span class="detail-payment-dot"></span>{{ selectedOrder.creditAuditPending ? t('Awaiting manual review') : paymentStatusLabel(selectedOrder.paymentStatus, t, statusLabel) }}
             </span>
           </template>
         </OrderPaymentRecords>
@@ -328,4 +330,5 @@ function whatsappOrderUrl(orderNo: string) {
 
 <style scoped>
 .history-parcel-summary { padding: 0 18px; color: #668173; font-size: 12px; margin: 0 0 12px; }
+.credit-audit-banner { margin: 14px 18px 0; padding: 12px 14px; border: 1px solid #eed49c; border-radius: 10px; background: #fff9ec; color: #765000; font-size: 12px; line-height: 1.55; }
 </style>

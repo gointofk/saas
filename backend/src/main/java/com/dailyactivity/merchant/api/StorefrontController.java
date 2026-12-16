@@ -13,7 +13,7 @@ public class StorefrontController {
     @GetMapping
     public ResponseEntity<Brand> get(HttpServletRequest request) {
         var m=storefront.resolve(request);
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Brand(m.name(),m.logoUrl(),m.theme(),m.registrationEnabled(),m.commissionEnabled(),m.whatsappNumber(),m.telegramUrl()));
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(new Brand(m.name(),m.logoUrl(),m.theme(),m.registrationEnabled(),m.commissionEnabled(),m.referralRewardEnabled(),m.referralRewardAmount(),m.whatsappNumber(),m.telegramUrl()));
     }
-    public record Brand(String name,String logoUrl,String theme,boolean registrationEnabled,boolean commissionEnabled,String whatsappNumber,String telegramUrl) {}
+    public record Brand(String name,String logoUrl,String theme,boolean registrationEnabled,boolean commissionEnabled,boolean referralRewardEnabled,java.math.BigDecimal referralRewardAmount,String whatsappNumber,String telegramUrl) {}
 }
